@@ -40,6 +40,11 @@ $PROMPT" ;;
   *) usage ;;
 esac
 
+# 頼まれた一部の作業なので、second-brain の作業報告は主担当に任せる（共通の指示書「作業の報告」）
+PROMPT="$PROMPT
+
+（この依頼は別の AI から頼まれた一部の作業です。作業報告の要約（report_add・brain report add）は書かず、結果はこの返答だけで返してください。）"
+
 LOG_DIR="$HOME/.claude/logs/llm-worker"
 mkdir -p "$LOG_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"
