@@ -93,6 +93,8 @@ dotdir/.codex/config.toml
 !/dotdir/.claude/skills/slack-dm-summary/**
 !/dotdir/.claude/skills/mvh-setup/
 !/dotdir/.claude/skills/mvh-setup/**
+!/dotdir/.claude/skills/adr-authoring/
+!/dotdir/.claude/skills/adr-authoring/**
 !/dotdir/.claude/skills/mclab-slide-design/
 !/dotdir/.claude/skills/mclab-slide-design/**
 !/dotdir/.claude/skills/marp-rector-slides/
@@ -101,6 +103,9 @@ dotdir/.codex/config.toml
 !/dotdir/.claude/skills/html-report-generator/**
 !/dotdir/.claude/skills/note-article-writer/
 !/dotdir/.claude/skills/note-article-writer/**
+# 外部スキルの無改変の写し（取得元と版は .bin/skills-upstream.json。更新は make skills-check / skills-sync）
+!/dotdir/.claude/skills/storytelling-with-data/
+!/dotdir/.claude/skills/storytelling-with-data/**
 # 公開スキルを元にしたもの（出どころと更新手順は各 UPSTREAM.md）
 !/dotdir/.claude/skills/tech-article-writer/
 !/dotdir/.claude/skills/tech-article-writer/**
