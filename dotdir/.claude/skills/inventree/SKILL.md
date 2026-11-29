@@ -21,12 +21,14 @@ description: 家の部品・機器・ケーブル・服・消耗品の在庫と�
 鍵（`INVENTREE_API_TOKEN_mac-main`）と住所（`INVENTREE_URL_mac-main`、末尾の `/` なし）は、Mac のキーチェーンにある。シェルは呼び出しごとに新しいので、毎回この関数を先頭に置く。
 
 ```sh
-inv() { local p=$1; shift; curl -sS --max-time 20 \
+inv() { local p=$1; shift; curl -sS --fail-with-body --max-time 20 \
   -H "Authorization: Token $(security find-generic-password -s INVENTREE_API_TOKEN_mac-main -w)" \
   -H 'Accept: application/json' -H 'Content-Type: application/json' \
   "$(security find-generic-password -s INVENTREE_URL_mac-main -w)$p" "$@"; }
 inv /api/user/me/ | jq -r .username   # つながるかの確認
 ```
+
+失敗（400・403・404 など）のときは `curl: (22) The requested URL returned error: <番号>` と、理由の本文（`{"detail": …}` や欄ごとのエラー）が出て、終了コードが 22 になる。後ろの `jq` が `Cannot iterate over null` などで止まったときも、まずこの行を見る。
 
 書き込みは `-X POST`・`-X PATCH` と `-d` を付ける。次は形の例で、そのまま実行しない（`<親の分類のpk>` は先に一覧で調べる）。
 
