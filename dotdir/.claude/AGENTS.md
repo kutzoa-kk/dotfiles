@@ -53,6 +53,7 @@ Claude Code・Codex・Antigravity CLI（agy）で共有する指示です。経�
 - 不確かなコマンドやフラグは、記憶から推測せず、実際のヘルプや資料で確認します。
 - Orca 管理下の worktree・ターミナル・内蔵ブラウザを操作するときは `orca-cli` skill の操作ガイドを読み、runtime・repository・worktree を確認してから操作します。他エージェントへの単発の依頼と継続的な監督を区別し、担当・依存関係・完了通知を管理するときは `orchestration` skill を使います。
 - `/graphify` を明示された場合は、graphify skill の `SKILL.md` を読んで従います。利用できない場合は、その制約を伝えます。
+- 家の部品・機器・持ち物の在庫は、自宅の InvenTree にあります。回路や配線を設計するときと、物の在庫・置き場所を扱うときは `inventree` skill の手引きに従い、部品を選ぶ前に在庫を調べます。
 
 ## 作業の報告（second-brain）
 
