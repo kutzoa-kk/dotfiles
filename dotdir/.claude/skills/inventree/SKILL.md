@@ -13,7 +13,7 @@ description: 家の部品・機器・ケーブル・服・消耗品の在庫と�
 - 足りない部品は、店・型番・数の一覧にして本人に示す。**購入はしない**。発注の下書きを InvenTree に作るのは、本人に頼まれたときだけ
 - 写真や言葉から登録するとき、読み取れない値（かすれた印字など）は空けて本人に聞く。推測で埋めない
 - 鍵と住所は Mac のキーチェーンから読み、変数・ファイル・出力・コミットに書き出さない
-- AI 用の利用者 `ai-agent` には、部品・在庫・置き場所などを消す権限と管理の権限が無い（閲覧・追加・変更だけ）。消したい物は、名前と pk を示して本人に画面で消してもらう。使った分を引く（`/api/stock/remove/`）のは変更の権限でできる。パラメーターの値（`/api/parameter/`）だけはログインした誰でも消せるが、直すときは消さずに `PATCH` する
+- AI 用の利用者 `ai-agent` には、部品・在庫・置き場所などを消す権限と管理の権限が無い（閲覧・追加・変更だけ）。消したい物は、名前と pk を示して本人に画面で消してもらう。使った分を引く（`/api/stock/remove/`）のは変更の権限でできる。ただし在庫は、数が 0 になると InvenTree が自動で消す（「在庫の数を変える」）。パラメーターの値（`/api/parameter/`）だけはログインした誰でも消せるが、直すときは消さずに `PATCH` する
 - InvenTree は自宅の PVE で動き、PVE は Windows と交互に起動する。つながらない（接続できない・タイムアウト）ときは、Windows の起動中の可能性があると本人に伝え、推測で答えない
 
 ## 呼び方
@@ -26,7 +26,12 @@ inv() { local p=$1; shift; curl -sS --max-time 20 \
   -H 'Accept: application/json' -H 'Content-Type: application/json' \
   "$(security find-generic-password -s INVENTREE_URL_mac-main -w)$p" "$@"; }
 inv /api/user/me/ | jq -r .username   # つながるかの確認
-inv /api/part/category/ -X POST -d '{"name":"電解コンデンサ","parent":1}'
+```
+
+書き込みは `-X POST`・`-X PATCH` と `-d` を付ける。次は形の例で、そのまま実行しない（`<親の分類のpk>` は先に一覧で調べる）。
+
+```sh
+inv /api/part/category/ -X POST -d '{"name":"<分類の名前>","parent":<親の分類のpk>}'
 ```
 
 一覧の応答は `limit` を付けると `{"count", "results"}`、付けないと配列になる。全件を見るときは `limit=1000` を付け、`count` が上回れば `offset` で続きを取る。日本語の検索語は URL エンコードする（`jq -rn --arg q '電解' '$q|@uri'`）。
@@ -76,13 +81,15 @@ inv "/api/part/?category=<電解コンデンサのpk>&parameters=true&limit=1000
 
 | したいこと | 呼び方 |
 | --- | --- |
-| 新しく入れる | `POST /api/stock/` に `{"part": pk, "quantity": 12, "location": 置き場所のpk}` |
+| 新しく入れる | `POST /api/stock/` に `{"part": pk, "quantity": 12, "location": 置き場所のpk}`。応答は 1 件でも配列（`.[0].pk`） |
 | 使った分を引く | `POST /api/stock/remove/` に `{"items": [{"pk": 在庫のpk, "quantity": 2}], "notes": "何に使ったか"}` |
 | 足す | `POST /api/stock/add/`（形は remove と同じ） |
 | 数え直した数にする | `POST /api/stock/count/`（形は remove と同じで、`quantity` が数え直した数） |
 | 別の箱へ移す | `POST /api/stock/transfer/` に `{"items": [...], "location": 移す先のpk}` |
 
 変えた後は `GET /api/stock/<pk>/` の `quantity` で結果を確かめ、本人に報告する。
+
+在庫の数が 0 になると、InvenTree はその在庫の行を履歴ごと自動で消す（在庫ごとの `delete_on_deplete`。いまの在庫はすべて `true`）。そのため、最後の分を引いた後や 0 と数え直した後は、確認の `GET` が 404 になる。これは成功で、入れ直さない。0 になっても行と履歴を残したい物は、引く前に `PATCH /api/stock/<pk>/` で `{"delete_on_deplete": false}` にする。
 
 ## 確かめた版
 
