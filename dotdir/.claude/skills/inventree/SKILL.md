@@ -14,7 +14,7 @@ description: 家の部品・機器・ケーブル・服・消耗品の在庫と�
 - 写真や言葉から登録するとき、読み取れない値（かすれた印字など）は空けて本人に聞く。推測で埋めない
 - 鍵と住所は Mac のキーチェーンから読み、変数・ファイル・出力・コミットに書き出さない
 - AI 用の利用者 `ai-agent` には、部品・在庫・置き場所などを消す権限と管理の権限が無い（閲覧・追加・変更だけ）。消したい物は、名前と pk を示して本人に画面で消してもらう。使った分を引く（`/api/stock/remove/`）のは変更の権限でできる。使い切った在庫も、記録として 0 のまま残す（「在庫の数を変える」）。パラメーターの値（`/api/parameter/`）だけはログインした誰でも消せるが、直すときは消さずに `PATCH` する
-- InvenTree は自宅の PVE で動き、PVE は Windows と交互に起動する。つながらない（接続できない・タイムアウト）ときは、Windows の起動中の可能性があると本人に伝え、推測で答えない
+- InvenTree は自宅の PVE で動き、PVE は Windows と交互に起動する。つながらない（接続できない・タイムアウト）ときは、Windows の起動中の可能性があると本人に伝え、「つながらないとき」の写しで答える。推測で答えない
 
 ## 呼び方
 
@@ -92,6 +92,30 @@ inv "/api/part/?category=<電解コンデンサのpk>&parameters=true&limit=1000
 変えた後は `GET /api/stock/<pk>/` の `quantity` で結果を確かめ、本人に報告する。
 
 使い切った在庫は、行と履歴を 0 のまま残す（本人の決まり）。InvenTree は在庫ごとの `delete_on_deplete` が `true` だと 0 になった行を履歴ごと消すので、新しく入れるときは上のとおり `false` を付ける。引く前に `GET /api/stock/<pk>/` の `delete_on_deplete` が `true` なら、先に `PATCH` で `false` にする。手持ちだけを見るときは、在庫の一覧に `in_stock=true` を付けるか、`quantity > 0` で絞る。
+
+## つながらないとき
+
+Mac には、閲覧用の写し `~/.local/share/inventree-snapshot/snapshot.json` がある。毎日 06:00 とログインのときに API から作り直し、取れなかった日は前の写しが残る。
+
+- 写しを読んで答える。中身は `categories`・`parts`（パラメーター付き）・`locations`・`stock`（置き場所付き）の 4 つの配列で、形は API の一覧の `results` と同じ
+- いつの写しかを必ず添える（「12月1日 08:47 の写しでは」）。その後に使った・足した分は入っていない
+- 書き込み（登録・数の変更）はしない。写しを直しても InvenTree には届かないので、つながってからやると本人に伝える
+- 「条件で探す」の jq は、`.results[]` を `.parts[]` に替え、分類を `select(.category == …)` で絞って使う
+
+```sh
+s=~/.local/share/inventree-snapshot/snapshot.json
+date -r "$(jq -r '.fetched_at|fromdate' "$s")" '+%-m月%-d日 %H:%M'   # いつの写しか
+jq -r '.categories[] | "\(.pk)\t\(.pathstring)"' "$s"                # 分類の pk
+jq -r --argjson c <電解コンデンサのpk> '
+  .parts[] | select(.category == $c)
+  | ([.parameters[] | {(.template_detail.name): .data_numeric}] | add // {}) as $v
+  | select(($v["容量"] // 0) >= 1000 and ($v["耐圧"] // 0) >= 25)
+  | "\(.pk)\t\(.name)\t在庫 \(.in_stock)"' "$s"
+jq -r --argjson p <部品のpk> '.stock[] | select(.part == $p)
+  | "\(.quantity)\t\(.location_detail.pathstring // "置き場所なし")"' "$s"   # どの箱にあるか
+```
+
+写しが無い（Mac 以外の機械など）ときは、つながらないことだけを伝え、推測で答えない。
 
 ## 確かめた版
 
