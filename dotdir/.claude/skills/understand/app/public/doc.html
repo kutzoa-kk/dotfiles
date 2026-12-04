@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>設計書に質問する</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="doc.css">
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="vendor/mermaid.min.js"></script>
+</head>
+<body>
+<!-- 設計書を開くときの外枠（自分用に追加。UPSTREAM.md を参照）。合言葉を持つのはこのページだけ -->
+<main class="doc-pane">
+  <iframe id="doc" sandbox="allow-scripts" referrerpolicy="no-referrer" title="設計書"></iframe>
+</main>
+<aside class="ask-pane" aria-label="質問">
+  <header class="ask-head">
+    <p class="eyebrow">設計書に質問する</p>
+    <h1 id="title">読み込み中…</h1>
+    <p class="hint" id="hint">左の設計書で分からない文を選ぶと、ここで質問できます。</p>
+  </header>
+
+  <section id="composer" class="composer" hidden>
+    <p class="label">選んだ文</p>
+    <blockquote id="anchor"></blockquote>
+    <textarea id="question" rows="3" placeholder="聞きたいことを書く（空なら「どういう意味？」と聞きます）"></textarea>
+    <div class="actions">
+      <button type="button" class="primary" data-action="question">質問する</button>
+      <button type="button" data-action="detail">詳しく</button>
+      <button type="button" data-action="term">用語</button>
+      <button type="button" data-action="diagram">図で</button>
+    </div>
+  </section>
+
+  <ol id="threads" class="threads"></ol>
+
+  <footer class="ask-foot">
+    <button type="button" id="finish">理解を終える</button>
+    <div id="finish-box" class="finish-box" hidden>
+      <p class="label">メインの会話に返すこと（なければ空のまま）</p>
+      <textarea id="return-text" rows="5"></textarea>
+      <button type="button" class="primary" id="send">メインに送って閉じる</button>
+    </div>
+    <p id="done" class="done" hidden>閉じました。メインの会話で「終わった」と伝えてください。</p>
+  </footer>
+</aside>
+<script src="doc-frame.js"></script>
+</body>
+</html>
