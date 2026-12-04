@@ -95,7 +95,7 @@ inv "/api/part/?category=<電解コンデンサのpk>&parameters=true&limit=1000
 
 ## つながらないとき
 
-Mac には、閲覧用の写し `~/.local/share/inventree-snapshot/snapshot.json` がある。毎日 06:00 とログインのときに API から作り直し、取れなかった日は前の写しが残る。
+Mac には、閲覧用の写し `~/.local/share/inventree-snapshot/snapshot.json` がある。1 時間おきとログインのときに API から作り直し、取れなかった回は前の写しが残る。
 
 - 写しを読んで答える。中身は `categories`・`parts`（パラメーター付き）・`locations`・`stock`（置き場所付き）の 4 つの配列で、形は API の一覧の `results` と同じ
 - いつの写しかを必ず添える（「12月1日 08:47 の写しでは」）。その後に使った・足した分は入っていない
