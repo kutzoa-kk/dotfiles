@@ -65,10 +65,12 @@ dotdir/.codex/config.toml
 /dotdir/.gemini/*
 !/dotdir/.gemini/GEMINI.md
 
-## dotdir/.claude/agents・workflows (自作 Agent 定義・Workflow スクリプト)
+## dotdir/.claude/agents・workflows・commands (自作 Agent 定義・Workflow スクリプト・スラッシュコマンド)
 # ツール自動生成物が入らないためディレクトリごと allowlist（skills のような個別指定は不要）
 !/dotdir/.claude/agents/
 !/dotdir/.claude/agents/**
+!/dotdir/.claude/commands/
+!/dotdir/.claude/commands/**
 !/dotdir/.claude/workflows/
 !/dotdir/.claude/workflows/**
 !/dotdir/.claude/rules/
