@@ -1,251 +1,114 @@
 # Hook Script Template
 
-PreToolUse フックスクリプトのテンプレート。
+Copy to `<project>/.claude/scripts/hooks/lint-config-guard.py`. Needs Python 3.11+ (stdlib `tomllib`), no third-party packages.
 
-## スクリプト
+How it decides: it rebuilds the file as it would look **after** the edit (Edit, MultiEdit or Write) and compares only the protected parts with the current file. Whole-file configs are protected entirely; shared files (`pyproject.toml`, `setup.cfg`, `Cargo.toml`, `package.json`, `tsconfig*.json`) only in their lint/type-check parts, so adding a dependency still goes through. Creating a file that does not exist yet is allowed.
 
-以下の内容を `.claude/scripts/hooks/lint-config-guard.sh` として配置する。
+Input contract: JSON on stdin with `tool_name` and `tool_input` (`file_path`, plus `old_string`/`new_string`/`replace_all`, `edits`, or `content`). Blocking: exit 2; stderr is shown to Claude.
 
-```bash
-#!/usr/bin/env bash
-# lint-config-guard: Prevent AI agents from modifying linter/formatter config files.
-# PreToolUse hook - reads tool input from $1 (JSON string) or stdin.
-# Exit codes:
-#   0 = allow (not a protected file)
-#   2 = block (protected file, sends explanation to stderr)
+```python
+#!/usr/bin/env python3
+"""PreToolUse guard (matcher: Edit|Write|MultiEdit): stop the agent from loosening lint/type-check configs."""
+import configparser
+import json
+import re
+import sys
+import tomllib
+from pathlib import Path
 
-set -euo pipefail
-
-# --- Read tool input JSON ---
-if [[ -n "${1:-}" ]]; then
-  INPUT="$1"
-else
-  INPUT="$(cat)"
-fi
-
-# Extract file_path from tool input JSON
-# Supports both Edit and Write tool schemas
-FILE_PATH="$(echo "$INPUT" | grep -oE '"file_path"\s*:\s*"[^"]*"' | head -1 | sed 's/.*"file_path"\s*:\s*"//;s/"$//')"
-
-if [[ -z "$FILE_PATH" ]]; then
-  # No file_path found - not a file edit operation, allow
-  exit 0
-fi
-
-# --- Extract basename and resolve relative path ---
-BASENAME="$(basename "$FILE_PATH")"
-
-# --- Protected exact filenames ---
-PROTECTED_EXACT=(
-  ".eslintrc"
-  ".eslintignore"
-  "biome.json"
-  "biome.jsonc"
-  ".prettierrc"
-  "oxlint.json"
-  "ruff.toml"
-  ".ruff.toml"
-  ".pylintrc"
-  "pylintrc"
-  "mypy.ini"
-  ".mypy.ini"
-  ".golangci.yml"
-  ".golangci.yaml"
-  ".golangci.json"
-  ".golangci.toml"
-  "clippy.toml"
-  ".clippy.toml"
-  "tsconfig.json"
-  "lefthook.yml"
-  "lefthook.yaml"
-  "lefthook-local.yml"
-  "lefthook-local.yaml"
-  "pyproject.toml"
-  "setup.cfg"
-  "Cargo.toml"
-)
-
-# --- Check exact filename matches ---
-for protected in "${PROTECTED_EXACT[@]}"; do
-  if [[ "$BASENAME" == "$protected" ]]; then
-    cat >&2 <<MSG
-BLOCKED: Cannot modify linter configuration '$FILE_PATH'
-WHY: Modifying linter rules to suppress errors leads to accumulated technical debt.
-     The lint rule exists for a reason -- fix the code instead.
-FIX: Address the lint violation in the source file.
-     If the rule is genuinely wrong for this project, ask the user to modify the config.
-MSG
-    exit 2
-  fi
-done
-
-# --- Check glob pattern matches (basename only) ---
-
-# .eslintrc.*
-if [[ "$BASENAME" == .eslintrc.* ]]; then
-  cat >&2 <<MSG
-BLOCKED: Cannot modify ESLint configuration '$FILE_PATH'
-WHY: Modifying linter rules to suppress errors leads to accumulated technical debt.
-     The lint rule exists for a reason -- fix the code instead.
-FIX: Address the lint violation in the source file.
-     If the rule is genuinely wrong for this project, ask the user to modify the config.
-MSG
-  exit 2
-fi
-
-# eslint.config.*
-if [[ "$BASENAME" == eslint.config.* ]]; then
-  cat >&2 <<MSG
-BLOCKED: Cannot modify ESLint configuration '$FILE_PATH'
-WHY: Modifying linter rules to suppress errors leads to accumulated technical debt.
-     The lint rule exists for a reason -- fix the code instead.
-FIX: Address the lint violation in the source file.
-     If the rule is genuinely wrong for this project, ask the user to modify the config.
-MSG
-  exit 2
-fi
-
-# .prettierrc.*
-if [[ "$BASENAME" == .prettierrc.* ]]; then
-  cat >&2 <<MSG
-BLOCKED: Cannot modify Prettier configuration '$FILE_PATH'
-WHY: Modifying formatter rules to suppress errors leads to inconsistent code style.
-     The formatting rule exists for a reason -- fix the code instead.
-FIX: Address the formatting issue in the source file.
-     If the rule is genuinely wrong for this project, ask the user to modify the config.
-MSG
-  exit 2
-fi
-
-# prettier.config.*
-if [[ "$BASENAME" == prettier.config.* ]]; then
-  cat >&2 <<MSG
-BLOCKED: Cannot modify Prettier configuration '$FILE_PATH'
-WHY: Modifying formatter rules to suppress errors leads to inconsistent code style.
-     The formatting rule exists for a reason -- fix the code instead.
-FIX: Address the formatting issue in the source file.
-     If the rule is genuinely wrong for this project, ask the user to modify the config.
-MSG
-  exit 2
-fi
-
-# oxlint.* and .oxlintrc.*
-if [[ "$BASENAME" == oxlint.* || "$BASENAME" == .oxlintrc.* ]]; then
-  cat >&2 <<MSG
-BLOCKED: Cannot modify Oxlint configuration '$FILE_PATH'
-WHY: Modifying linter rules to suppress errors leads to accumulated technical debt.
-     The lint rule exists for a reason -- fix the code instead.
-FIX: Address the lint violation in the source file.
-     If the rule is genuinely wrong for this project, ask the user to modify the config.
-MSG
-  exit 2
-fi
-
-# tsconfig.*.json (but not tsconfig.json itself, already caught above)
-if [[ "$BASENAME" == tsconfig.*.json ]]; then
-  cat >&2 <<MSG
-BLOCKED: Cannot modify TypeScript configuration '$FILE_PATH'
-WHY: Modifying TypeScript compiler options to suppress type errors leads to weaker type safety.
-     The type error exists for a reason -- fix the code instead.
-FIX: Address the type error in the source file.
-     If the configuration change is genuinely needed, ask the user to modify the config.
-MSG
-  exit 2
-fi
-
-# --- Check directory-based matches ---
-
-# .husky/ directory
-if [[ "$FILE_PATH" == */.husky/* || "$FILE_PATH" == .husky/* ]]; then
-  cat >&2 <<MSG
-BLOCKED: Cannot modify Git hook '$FILE_PATH'
-WHY: Git hooks are quality gates that enforce standards before commits.
-     Modifying them undermines the project's code quality process.
-FIX: Fix the issue that the Git hook is catching.
-     If the hook configuration needs updating, ask the user to modify it.
-MSG
-  exit 2
-fi
-
-# --- Not a protected file, allow ---
-exit 0
-```
-
-## 使い方
-
-### 1. スクリプトを配置
-
-```bash
-mkdir -p .claude/scripts/hooks
-# 上記の内容をコピー
-chmod +x .claude/scripts/hooks/lint-config-guard.sh
-```
-
-### 2. settings.json に登録
-
-`.claude/settings.json` に以下を追加（既存の hooks とマージすること）:
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": ".claude/scripts/hooks/lint-config-guard.sh \"$TOOL_INPUT\""
-          }
-        ]
-      }
-    ]
-  }
+# Whole-file protection. Lines marked ECC are also covered by ECC's pre:config-protection;
+# drop them for a personal ECC setup, keep them for teammates without ECC.
+WHOLE_FILES = {
+    "mypy.ini", ".mypy.ini", "pyrightconfig.json", ".pylintrc", "pylintrc", ".flake8",
+    ".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json",
+    "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml",
+    ".oxlintrc.json", "lefthook.yml", "lefthook.yaml", ".pre-commit-config.yaml",
+    # ECC
+    "biome.json", "biome.jsonc", "ruff.toml", ".ruff.toml", ".eslintignore", ".prettierignore",
 }
+WHOLE_PATTERNS = [r"^\.eslintrc(\..+)?$", r"^eslint\.config\.[cm]?[jt]s$",  # ECC
+                  r"^\.prettierrc(\..+)?$", r"^prettier\.config\.[cm]?js$"]  # ECC
+PROTECTED_DIRS = [".husky"]
+
+PYPROJECT_TOOLS = ["ruff", "mypy", "pyright", "basedpyright", "pylint", "ty"]
+SETUP_CFG_SECTIONS = re.compile(r"^(mypy|flake8|pylint)")
+PACKAGE_JSON_KEYS = ["eslintConfig", "prettier"]
+TSCONFIG_KEYS = re.compile(
+    r'"(strict\w*|noImplicit\w+|noUnused\w+|noUncheckedIndexedAccess|exactOptionalPropertyTypes'
+    r'|noFallthroughCasesInSwitch|allowUnreachableCode|allowUnusedLabels|skipLibCheck|checkJs)"\s*:\s*\w+')
+
+
+def after_edit(path: Path, tool: str, ti: dict) -> str | None:
+    if tool == "Write":
+        return ti.get("content", "")
+    text = path.read_text()
+    edits = ti.get("edits") if tool == "MultiEdit" else [ti]
+    for e in edits or []:
+        old, new = e.get("old_string", ""), e.get("new_string", "")
+        if not old or old not in text:
+            return None  # the edit tool itself will reject this
+        text = text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1)
+    return text
+
+
+def protected_view(name: str, text: str):
+    """The part of a shared file this guard protects, or None if the file is not shared."""
+    if name == "pyproject.toml":
+        tool = tomllib.loads(text).get("tool", {})
+        return {k: tool.get(k) for k in PYPROJECT_TOOLS}
+    if name == "Cargo.toml":
+        d = tomllib.loads(text)
+        return [d.get("lints"), d.get("workspace", {}).get("lints")]
+    if name == "setup.cfg":
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read_string(text)
+        return {s: dict(cp[s]) for s in cp.sections() if SETUP_CFG_SECTIONS.match(s)}
+    if name == "package.json":
+        d = json.loads(text)
+        return {k: d.get(k) for k in PACKAGE_JSON_KEYS}
+    if re.fullmatch(r"tsconfig(\..+)?\.json", name):
+        return sorted(re.sub(r"\s+", "", m.group(0)) for m in TSCONFIG_KEYS.finditer(text))
+    return None
+
+
+def block(path: str, what: str) -> None:
+    print(
+        f"BLOCKED: {what} in {path}\n"
+        "WHY: Loosening lint or type-check settings hides the problem instead of fixing it.\n"
+        "FIX: Change the code so the check passes. If the rule itself is wrong for this project,\n"
+        "     stop and ask the user; they can edit the config directly.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+
+def main() -> None:
+    data = json.load(sys.stdin)
+    tool, ti = data.get("tool_name", ""), data.get("tool_input", {})
+    path = Path(ti.get("file_path", ""))
+    if not path.name or not path.exists():
+        return  # first-time creation is allowed
+    name = path.name
+    if name in WHOLE_FILES or any(re.match(p, name) for p in WHOLE_PATTERNS) \
+            or any(d in path.parts for d in PROTECTED_DIRS):
+        block(str(path), "Editing a protected lint/format/hook config")
+    try:
+        before = protected_view(name, path.read_text())
+        if before is None:
+            return
+        new_text = after_edit(path, tool, ti)
+        if new_text is not None and protected_view(name, new_text) != before:
+            block(str(path), "Changing the lint/type-check section")
+    except (tomllib.TOMLDecodeError, json.JSONDecodeError, configparser.Error, UnicodeDecodeError):
+        return  # cannot judge an unparsable file; the project's own checks will catch it
+
+
+if __name__ == "__main__":
+    main()
 ```
 
-### 3. テスト
+## Limits
 
-```bash
-# ブロックされるケース
-echo '{"file_path":".eslintrc.js","old_string":"a","new_string":"b"}' \
-  | .claude/scripts/hooks/lint-config-guard.sh
-echo "Exit code: $?"
-# Expected: exit code 2, BLOCKED message on stderr
-
-# 許可されるケース
-echo '{"file_path":"src/index.ts","old_string":"a","new_string":"b"}' \
-  | .claude/scripts/hooks/lint-config-guard.sh
-echo "Exit code: $?"
-# Expected: exit code 0, no output
-```
-
-## カスタマイズ
-
-### プロジェクト固有のファイルを追加保護
-
-`PROTECTED_EXACT` 配列にファイル名を追加:
-
-```bash
-PROTECTED_EXACT=(
-  # ... existing entries ...
-  ".stylelintrc"        # Stylelint
-  "deno.json"           # Deno config
-  ".markdownlint.json"  # Markdown linting
-)
-```
-
-### 特定ファイルの保護を解除
-
-対象パターンをスクリプトから削除するか、ファイルの先頭に早期 return を追加:
-
-```bash
-# 特定ファイルをホワイトリストに追加
-WHITELIST=(
-  "tsconfig.test.json"  # テスト用のtsconfigは編集を許可
-)
-for allowed in "${WHITELIST[@]}"; do
-  if [[ "$BASENAME" == "$allowed" ]]; then
-    exit 0
-  fi
-done
-```
+- Only `Edit`, `Write` and `MultiEdit` are seen. A shell command (`sed -i`, `cat >`) bypasses it; ECC's Bash guards or a review step cover that.
+- `tsconfig*.json` is compared on the listed strictness keys only, by text, so comments and trailing commas do not matter.
+- Tightening a rule is blocked too. That is deliberate: config changes go through the user.

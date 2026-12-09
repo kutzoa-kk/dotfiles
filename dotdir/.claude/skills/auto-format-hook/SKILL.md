@@ -1,125 +1,34 @@
 ---
 name: auto-format-hook
-description: 編集後に自動でフォーマット・lint を実行する PostToolUse フックを生成する。「エージェントがフォーマットを忘れる」問題を、CLAUDE.md の指示ではなく harness 側の仕組みで解決する。トリガー：「format on save」「auto-format hook」「PostToolUse フック設定」「lint on save」「code quality hook」「Biome/Oxlint/Ruff/golangci-lint/Clippy のフック統合」「エージェントが毎回フォーマットを忘れる」。Do NOT trigger for: 手動でのコード整形そのもの、CI パイプライン設定、linter 設定ファイルの保護（それは lint-config-guard）、チームで共有しない個人の環境で ECC が有効な場合（ECC の stop:format-typecheck が同じ役割を担う）。
+description: 編集のたびに整形と lint を走らせ、残った指摘を Claude に返す PostToolUse フックを、プロジェクトにコミットできる形（.claude/scripts/hooks/ と .claude/settings.json）で作る。ECC が既定で直さない Python・Go・Rust の整形と lint の指摘、および ECC を使わない仲間と共有するリポジトリが対象。トリガー：「format on save」「auto-format hook」「PostToolUse フック設定」「lint on save」「Ruff/golangci-lint/Biome のフック統合」「エージェントが毎回フォーマットを忘れる」。Do NOT trigger for: 手動でのコード整形そのもの、CI パイプライン設定、linter 設定ファイルの保護（それは lint-config-guard）、ECC が有効な個人の環境での TS/JS（ECC の stop:format-typecheck が担う）。
 ---
 
-# Auto-Format PostToolUse Hook Generator
+# Auto-Format PostToolUse Hook
 
-## Why This Exists
+A PostToolUse hook formats every edited file and hands the remaining lint findings back to Claude, so formatting no longer depends on the agent remembering an instruction.
 
-CLAUDE.md can say "run the linter" but after long sessions the agent forgets. A PostToolUse hook never forgets. This turns "almost every time" into "every time without exception." This is a core harness engineering principle: encode process into infrastructure so correctness does not depend on memory.
+## Scope: what ECC does not already do
 
-## What This Skill Does
+With the ECC plugin enabled, TS/JS is formatted and type-checked at Stop. Python is only checked (`ruff format --check`), Go and Rust are not linted, and nothing reaches teammates who do not run ECC. This skill fills those gaps with a hook that lives in the repository. The full comparison is in [settings-snippets.md](./references/settings-snippets.md#living-with-ecc).
 
-1. **Detect the project's tech stack** by scanning for manifest files
-2. **Detect existing formatters/linters** by scanning for config files
-3. **Generate a PostToolUse hook script** (`post-edit-autoformat.sh`) that:
-   - Runs the formatter first (auto-fix)
-   - Then runs the linter (report remaining violations)
-   - Returns results via `hookSpecificOutput.additionalContext` JSON
-   - Never blocks the agent (always exits 0)
-4. **Generate the `settings.json` hook entry** to wire everything up
-5. **Optionally generate a PreToolUse hook** to protect linter config files from agent tampering
+## Steps
 
-## Stack Detection
+1. **Detect the stack and tools.** Manifests: `package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`. Tools: Ruff (`ruff.toml` or `[tool.ruff]`), Biome (`biome.json[c]`), Prettier/ESLint/Oxlint in `node_modules/.bin`, `golangci-lint`, `cargo`. Keep only the branches the project uses.
+2. **Write `.claude/scripts/hooks/post-edit-autoformat.sh`** from the template in [hook-patterns.md](./references/hook-patterns.md), then `chmod +x`.
+3. **Register it** in `.claude/settings.json` as in [settings-snippets.md](./references/settings-snippets.md), merging into any existing `hooks`.
+4. **Test before handing over**: pipe a fake payload for one bad and one clean file. The bad one must be reformatted on disk and produce JSON with `hookEventName: "PostToolUse"`; the clean one must print nothing.
 
-Scan the project root for these files to determine the stack:
+## Contract the script must keep
 
-| File | Stack |
-|------|-------|
-| `package.json` | TypeScript / JavaScript |
-| `pyproject.toml`, `setup.py`, `setup.cfg` | Python |
-| `go.mod` | Go |
-| `Cargo.toml` | Rust |
+- Read the edited path from stdin JSON `.tool_input.file_path`. Hooks get no file-path environment variable.
+- Fix first, then format, then report only what the linter still flags. Do not auto-remove unused imports: the agent often adds an import in one edit and uses it in the next.
+- Return findings as `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":...}}`; print nothing when clean.
+- Always exit 0. The edit has already happened; the hook informs.
+- Use project-pinned tools (`node_modules/.bin`, the project's Ruff), never `npx --yes`.
+- Keep per-edit work to one file. Crate- or repo-wide checks (Clippy, `tsc`) belong in a Stop hook or CI.
 
-Then detect formatters/linters:
+## Related
 
-| Config File | Tool |
-|-------------|------|
-| `biome.json`, `biome.jsonc` | Biome (TS/JS) |
-| `.eslintrc*`, `eslint.config.*` | ESLint (TS/JS) |
-| `.prettierrc*` | Prettier (TS/JS) |
-| `ruff.toml`, `[tool.ruff]` in pyproject.toml | Ruff (Python) |
-| `.golangci.yml`, `.golangci.yaml` | golangci-lint (Go) |
-| `rustfmt.toml`, `.rustfmt.toml` | rustfmt (Rust) |
-| `clippy.toml`, `.clippy.toml` | Clippy (Rust) |
-
-## Recommended Tool Chain (2026 Best Practices)
-
-| Stack | Formatter | Linter | Notes |
-|-------|-----------|--------|-------|
-| TypeScript/JS | Biome (preferred) or Prettier | Oxlint (preferred) or ESLint | Biome is 10-25x faster than ESLint+Prettier |
-| Python | Ruff format | Ruff check | Single tool, Rust-based, 900+ rules |
-| Go | gofmt | golangci-lint | Meta-linter, 50+ linters in parallel |
-| Rust | rustfmt | Clippy (pedantic) | Set `allow_attributes="deny"` to prevent `#[allow()]` |
-
-## Implementation Steps
-
-### Step 1: Detect Stack
-
-```bash
-# Check for manifest files at project root
-ls package.json pyproject.toml go.mod Cargo.toml 2>/dev/null
-```
-
-### Step 2: Detect Existing Tools
-
-```bash
-# TypeScript/JS
-ls biome.json biome.jsonc .eslintrc* eslint.config.* .prettierrc* 2>/dev/null
-
-# Python
-ls ruff.toml 2>/dev/null
-grep -q '\[tool\.ruff\]' pyproject.toml 2>/dev/null
-
-# Go
-ls .golangci.yml .golangci.yaml 2>/dev/null
-
-# Rust
-ls rustfmt.toml .rustfmt.toml clippy.toml .clippy.toml 2>/dev/null
-```
-
-### Step 3: Generate the Hook Script
-
-Create `~/.claude/scripts/hooks/post-edit-autoformat.sh` using the templates in [references/hook-patterns.md](./references/hook-patterns.md).
-
-The script MUST:
-1. Extract `CLAUDE_FILE_PATH` from the environment
-2. Find the project root (walk up to find the nearest manifest file)
-3. Dispatch by file extension (`.ts`, `.tsx`, `.js`, `.jsx`, `.py`, `.go`, `.rs`)
-4. Run the formatter first (auto-fix mode)
-5. Run the linter (report mode)
-6. Strip ANSI codes from output
-7. Return JSON via stdout with `hookSpecificOutput.additionalContext` if violations remain
-8. **Always exit 0** -- never block the agent, only inform
-
-### Step 4: Generate settings.json Entry
-
-Add the hook entry to `.claude/settings.json` using the snippets in [references/settings-snippets.md](./references/settings-snippets.md).
-
-### Step 5 (Optional): PreToolUse Config Protection
-
-Generate a PreToolUse hook that warns or blocks when the agent tries to edit linter/formatter config files (e.g., `biome.json`, `ruff.toml`, `.eslintrc*`). This prevents the agent from "fixing" lint errors by loosening rules.
-
-## File Output
-
-The skill produces these files:
-
-| File | Purpose |
-|------|---------|
-| `~/.claude/scripts/hooks/post-edit-autoformat.sh` | PostToolUse hook script |
-| `.claude/settings.json` (updated) | Hook registration |
-| `~/.claude/scripts/hooks/pre-edit-protect-config.sh` (optional) | PreToolUse config protection |
-
-## References
-
-- [Hook script templates per stack](./references/hook-patterns.md)
-- [settings.json snippets](./references/settings-snippets.md)
-
-## Important Notes
-
-- The hook script must be executable (`chmod +x`)
-- The hook always exits 0 to avoid blocking the agent
-- ANSI codes must be stripped so the JSON output is clean
-- The script should be idempotent and fast (< 2 seconds per invocation)
-- If a tool is not installed, the hook should skip silently rather than error
+- Protecting lint configs from being loosened: `lint-config-guard`.
+- Rules that standard linters cannot express: `custom-lint-rules`.
+- Whole-project harness setup: `/mvh-setup` (the user runs it; it is not auto-invoked).

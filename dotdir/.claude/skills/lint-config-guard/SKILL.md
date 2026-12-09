@@ -1,140 +1,61 @@
 ---
 name: lint-config-guard
 description: >
-  Linter/formatter設定ファイルをAIエージェントの編集から保護するPreToolUseフックを生成する。
-  エージェントがlintエラーに遭遇した際、コードを修正する代わりにlinter設定を緩めようとする問題を防止する。
-  使用タイミング：(1)「protect linter config」「lint guard」、(2)「prevent config tampering」、
-  (3) エージェントが.eslintrc, biome.json, ruff.toml等を変更しようとした場合、
-  (4)「agent modifying eslintrc」「stop agent from disabling rules」、
-  (5) エージェントがlinterルールを弱めていることに気づいた場合。
-  Do NOT trigger for: チームで共有しない個人の環境で ECC が有効な場合（ECC の pre:config-protection が同じ保護を担い、二重導入になる）。
+  lint・型検査の設定をエージェントが緩めるのを止める PreToolUse フックを、プロジェクトにコミットできる形で作る。
+  ECC の pre:config-protection が守らない部分が対象：pyproject.toml の [tool.ruff]・[tool.mypy] など共用ファイルの一部、
+  Cargo.toml の [lints]、tsconfig の厳しさの設定、mypy・pyright・golangci・clippy の設定、husky・lefthook・pre-commit。
+  共用ファイルは編集後の内容を組み立てて比べるので、依存関係の追加などは止めない。
+  トリガー：「protect linter config」「lint guard」「prevent config tampering」「stop agent from disabling rules」、
+  エージェントが lint のエラーをコードでなく設定で黙らせようとしたとき。
+  Do NOT trigger for: 整形・lint を走らせるフック（それは auto-format-hook）、lint ルールそのものを作る依頼（それは custom-lint-rules）。
 ---
 
 # Lint Config Guard
 
-AIエージェントがlinter/formatter/type-checker設定ファイルを変更することを構造的に防止するPreToolUseフックを生成するスキル。
+When a lint or type check fails, an agent is tempted to relax the rule instead of fixing the code. This PreToolUse hook refuses those edits and tells the agent what to do instead. Humans can still edit configs directly.
 
-## 設計原則
+## Scope: what ECC does not already do
 
-> "Give humans flexibility, give agents strictness."
+ECC's `pre:config-protection` blocks edits to standalone ESLint, Prettier, Biome, Ruff, Stylelint and markdownlint configs and their ignore files. It deliberately leaves out `pyproject.toml` and other shared files, and does not know type-checker, Go, Rust or git-hook-manager configs. This skill covers those, and gives teammates without ECC the same protection from inside the repository. The split is in [protected-configs.md](references/protected-configs.md).
 
-- 人間はいつでも設定ファイルを直接編集できる
-- エージェントは構造的に品質ゲートを弱めることができない
-- エラーメッセージはブロックするだけでなく、正しい対処法を教える
+## Steps
 
-## Workflow
+1. **List the configs the project has.** Check the tables in [protected-configs.md](references/protected-configs.md) against the repo; for shared files, check which protected sections exist.
+2. **Write `.claude/scripts/hooks/lint-config-guard.py`** from [hook-script-template.md](references/hook-script-template.md). For a personal setup where ECC is enabled, remove the entries marked ECC; for a team repo, keep them.
+3. **Register it** in the project's `.claude/settings.json`, merging into any existing `hooks`:
 
-### Step 1: プロジェクトの設定ファイルを検出
+   ```json
+   {
+     "hooks": {
+       "PreToolUse": [
+         {
+           "matcher": "Edit|Write|MultiEdit",
+           "hooks": [
+             { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/hooks/lint-config-guard.py", "timeout": 10 }
+           ]
+         }
+       ]
+     }
+   }
+   ```
 
-プロジェクトルートをスキャンし、保護対象の設定ファイルを特定する。
+4. **Test with fake payloads** before handing over, at least: a dependency added to `pyproject.toml` passes (exit 0); a narrowed `[tool.ruff.lint] select` is blocked (exit 2); an edit to ordinary source passes.
 
-```bash
-# プロジェクトルートで実行
-find . -maxdepth 3 -type f \( \
-  -name '.eslintrc' -o -name '.eslintrc.*' -o -name 'eslint.config.*' -o -name '.eslintignore' \
-  -o -name 'biome.json' -o -name 'biome.jsonc' \
-  -o -name '.prettierrc' -o -name '.prettierrc.*' -o -name 'prettier.config.*' \
-  -o -name 'oxlint.*' -o -name '.oxlintrc.*' \
-  -o -name 'ruff.toml' -o -name '.pylintrc' -o -name 'pylintrc' \
-  -o -name 'mypy.ini' \
-  -o -name '.golangci.yml' -o -name '.golangci.yaml' \
-  -o -name 'clippy.toml' -o -name '.clippy.toml' \
-  -o -name 'tsconfig.json' -o -name 'tsconfig.*.json' \
-  -o -name 'lefthook.yml' -o -name 'lefthook-local.yml' \
-\) 2>/dev/null
-```
+   ```bash
+   printf '{"tool_name":"Edit","tool_input":{"file_path":"%s","old_string":"strict = true","new_string":"strict = false"}}' \
+     "$PWD/pyproject.toml" | python3 .claude/scripts/hooks/lint-config-guard.py; echo "exit=$?"
+   ```
 
-また、以下のファイル内のセクションも保護対象:
-- `pyproject.toml` (`[tool.ruff]`, `[tool.mypy]` セクション)
-- `setup.cfg` (`[mypy]` セクション)
-- `Cargo.toml` (`[lints]` セクション)
-- `.husky/` ディレクトリ内の全ファイル
+## Contract the script must keep
 
-保護対象ファイルの完全なリストは [references/protected-configs.md](references/protected-configs.md) を参照。
+- Read the tool input from stdin JSON. Hooks receive no `$TOOL_INPUT` argument or file-path environment variable.
+- Block with exit 2 and a message on stderr that says why and what to do instead (fix the code, or ask the user).
+- Judge shared files by their content after the edit, not by the file name, so unrelated edits go through.
+- Allow creating a config that does not exist yet; the guard protects settings the project already chose.
+- When the file cannot be parsed, allow and leave it to the project's own checks.
 
-### Step 2: PreToolUse フックスクリプトを生成
+## Related
 
-検出したファイルに基づいて、フックスクリプトを生成する。テンプレートは [references/hook-script-template.md](references/hook-script-template.md) を参照。
-
-スクリプトの配置先:
-
-```
-<project-root>/.claude/scripts/hooks/lint-config-guard.sh
-```
-
-```bash
-mkdir -p .claude/scripts/hooks
-# hook-script-template.md のテンプレートに基づいてスクリプトを生成
-chmod +x .claude/scripts/hooks/lint-config-guard.sh
-```
-
-### Step 3: settings.json にフックを登録
-
-`.claude/settings.json` の `hooks.PreToolUse` 配列にエントリを追加する。
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": ".claude/scripts/hooks/lint-config-guard.sh \"$TOOL_INPUT\""
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-**重要**: 既存の `settings.json` がある場合はマージすること。上書きしない。
-
-### Step 4: 動作確認
-
-フックが正しく動作するかテストする。
-
-```bash
-# テスト: 保護対象ファイルへの書き込みをシミュレート
-echo '{"tool_name":"Edit","tool_input":{"file_path":".eslintrc.js","old_string":"rules: {}","new_string":"rules: {}"}}' \
-  | .claude/scripts/hooks/lint-config-guard.sh
-# 期待結果: exit code 2, stderrにBLOCKEDメッセージ
-```
-
-## Edge Cases
-
-### v1 の方針: 全編集をブロック
-
-シンプルさを優先し、v1 では保護対象ファイルへの全ての編集をブロックする。
-
-- ルールの追加（厳格化）もブロックされる
-- ユーザーが明示的に許可する場合は、フックを一時的に無効化するか、ファイルを直接編集する
-
-### 将来の拡張 (v2)
-
-- diff の内容を解析し、ルールの削除/弱体化のみをブロック
-- ルールの追加（厳格化）は許可
-- `// lint-config-guard: allow` コメントによる一時的な許可
-
-### pyproject.toml / setup.cfg / Cargo.toml
-
-これらのファイルはlint設定以外のセクションも含むため、v1 ではファイル全体をブロックする。
-ユーザーへのメッセージで、lint設定以外のセクションの編集が必要な場合は直接編集するよう案内する。
-
-### .husky/ ディレクトリ
-
-`.husky/` 内の全ファイルを保護対象とする。Git hooks はコード品質ゲートの一部であり、エージェントが変更すべきではない。
-
-## エラーメッセージの設計
-
-ブロック時のメッセージは「教える」ことを重視する:
-
-```
-BLOCKED: Cannot modify linter configuration [file]
-WHY: Modifying linter rules to suppress errors leads to accumulated technical debt.
-     The lint rule exists for a reason -- fix the code instead.
-FIX: Address the lint violation in the source file.
-     If the rule is genuinely wrong for this project, ask the user to modify the config.
-```
+- Running formatters and linters after each edit: `auto-format-hook`.
+- Project-specific rules with instructive messages: `custom-lint-rules`.
+- Whole-project harness setup: `/mvh-setup` (the user runs it; it is not auto-invoked).

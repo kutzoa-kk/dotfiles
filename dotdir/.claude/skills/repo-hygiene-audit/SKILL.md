@@ -1,192 +1,77 @@
 ---
 name: repo-hygiene-audit
-description: リポジトリの「ドキュメント腐敗」を監査する。コードから乖離した古い prose ドキュメントを検出し、agent が誤情報を信頼するリスクを低減。使用タイミング：(1)「audit docs」「stale documentation」「repo hygiene」「documentation rot」(2)「clean up docs」「find outdated docs」「ドキュメント整理」(3) agent がリポジトリの古い記述に基づいて誤った判断をした時 (4) リポジトリの定期メンテナンス。
+description: リポジトリの文書の腐り（コードと食い違った古い説明・リンク切れ・「現在は」と書いたまま放置された記述）を見つけ、ファイルごとに直し方（削除・参照先への置き換え・ADR 化・テスト化）を提案する。git の最終コミット日で古さを測る点検スクリプト付き。トリガー：「audit docs」「stale documentation」「repo hygiene」「documentation rot」「古いドキュメントを探して」「ドキュメント整理」、エージェントがリポジトリの古い記述を信じて誤った判断をしたとき、定期の点検。Do NOT trigger for: 文書の役割分担や置き場所の設計（ECC の living-docs-governance）、CLAUDE.md・スキル・規則の古いプロンプトの書き方の点検（/doctor prompt-audit）、ADR を書くこと自体（adr-authoring）。
 ---
 
 # Repo Hygiene Audit
 
-リポジトリ内のドキュメント腐敗（documentation rot）を検出・分類・修正提案するスキル。
+Agents trust every text file in a repository equally. A prose document that drifted from the code misleads them quietly. This skill finds those documents and proposes a fix for each one.
 
-## Background
+## Scope
 
-Agent はリポジトリ内のテキストを等しく信頼する。古い prose ドキュメントが残っていると、agent の判断精度が低下する。このスキルはその腐敗を体系的に検出する。
+| Question | Where it is answered |
+|---|---|
+| Which docs are stale, broken or contradicted by the code? | This skill |
+| What role should each doc play, and where should it live? | `ecc:living-docs-governance` |
+| Are CLAUDE.md, rules, skills and agent prompts written for older models? | `/doctor prompt-audit` |
+| How do I write the ADR this audit recommends? | `adr-authoring` |
+
+Factual drift inside CLAUDE.md or AGENTS.md (a command, path or directory that no longer exists) is in scope here.
 
 ## Workflow
 
-### Step 1: Scan for rot candidates
-
-以下のパターンでリポジトリをスキャンし、腐敗候補を収集する。
-
-#### 1a: Prose ドキュメントの列挙
+### 1. Scan
 
 ```bash
-# Markdown prose docs
-find . -name '*.md' -not -path './.git/*' -not -path './node_modules/*' \
-  -not -path './vendor/*' -not -path './.venv/*'
-
-# 特に注目するファイル
-# README.md, ARCHITECTURE.md, DESIGN.md, CONTRIBUTING.md, docs/**/*.md
+python3 ~/.claude/skills/repo-hygiene-audit/scripts/scan_rot.py --root . --exclude 'docs/archive/*' > /tmp/rot.json
 ```
 
-#### 1b: 長期未更新ファイルの検出
+It lists Markdown files tracked by git and reports:
 
-```bash
-# 90日以上更新されていないファイルを検出
-find . -name '*.md' -not -path './.git/*' -mtime +90 -type f
-```
+- `broken_links`: relative links whose target does not exist. Inline code is ignored, so `` `[text](url)` `` notation examples do not count.
+- `current_state`: lines with "current state" wording in English or Japanese (currently, as of, 現在は, 今は, 現時点 …), with the file's last commit age.
+- `stale_files`: files whose last commit is older than `--days` (default 90). Ages come from git, so a fresh clone does not reset them.
+- `missing_code_paths`: backticked repo paths that do not exist. Only with `--code-paths`; noisy in docs that describe other projects.
 
-Git の最終コミット日も確認する：
+The scan finds candidates. Whether a candidate is actually wrong needs reading the doc against the code.
 
-```bash
-# 各ファイルの最終コミット日を取得
-git log -1 --format="%ci" -- <file_path>
-```
+### 2. Classify and verify
 
-#### 1c: 「現在の状態」を記述するファイルの検出
+For each candidate, decide the type and check it against the source of truth (code, config, tests, manifests). Details and signals are in [rot-patterns.md](references/rot-patterns.md).
 
-以下のパターンを含むファイルを重点的にチェック：
+| Type | Risk | Default action |
+|---|---|---|
+| Executable artifact (test, schema, type def, lint config) | Low | Keep; breaks loudly when stale |
+| ADR with status and date | Low | Keep |
+| Prose description of the current system | High | Verify; replace with pointers or delete |
+| Hand-written API list | High | Replace with a pointer to the OpenAPI spec or types |
+| Inline architecture overview | Medium | Convert to an ADR or to tests |
 
-- `"currently"`, `"right now"`, `"at the moment"`, `"as of"`
-- `"we use"`, `"we are using"`, `"our stack"`, `"our architecture"`
-- `"v1."`, `"v2."` などバージョン番号を含むインラインコメント
-- `"TODO"`, `"FIXME"`, `"HACK"` で日付が古いもの
+Severity: **critical** when the doc contradicts the code; **warning** when it describes the current state and has not been touched for longer than `--days`; **info** when it is accurate now but will rot.
 
-```bash
-# "current state" を示唆する表現を検索
-grep -rn -E '(currently|right now|at the moment|as of|we use|we are using)' \
-  --include='*.md' --exclude-dir='.git'
-```
+### 3. Report
 
-#### 1d: 壊れた内部リンクの検出
-
-Markdown 内の相対リンクが実在するか確認：
-
-```bash
-# Markdown 内のリンク先を抽出して存在チェック
-grep -oP '\[.*?\]\(\K[^)]+' <file> | while read link; do
-  # URLは除外、相対パスのみチェック
-  if [[ ! "$link" =~ ^https?:// ]] && [[ ! -e "$link" ]]; then
-    echo "BROKEN: $link in <file>"
-  fi
-done
-```
-
-### Step 2: Classify each candidate
-
-収集したファイルを以下のテーブルで分類する。詳細は [references/rot-patterns.md](references/rot-patterns.md) を参照。
-
-| Type | Risk | Action |
-|------|------|--------|
-| **Executable artifact** (test, schema, type def, linter config) | Low | Keep -- breaks loudly when stale |
-| **ADR** (Status + timestamp 付き) | Low | Keep -- agent が解析しやすい構造 |
-| **Prose description** ("This system is...", "We use X for...") | High | Flag -- 静かに腐敗する |
-| **API documentation** (手書きエンドポイント一覧) | High | Flag -- OpenAPI/型定義が source of truth |
-| **Inline architecture overview** | Medium | Flag -- ADR またはテストに変換すべき |
-
-**分類の判断基準**:
-
-1. **ファイルが壊れたら CI が落ちるか？** → Yes なら executable artifact（Low risk）
-2. **Status/Date フィールドがあるか？** → Yes なら ADR（Low risk）
-3. **「現在の状態」を散文で記述しているか？** → Yes なら prose description（High risk）
-4. **API エンドポイントを手動で列挙しているか？** → Yes なら API doc（High risk）
-5. **アーキテクチャをインラインで説明しているか？** → Yes なら inline overview（Medium risk）
-
-### Step 3: Generate report
-
-以下の形式でレポートを生成する。
-
-#### 3a: サマリーメトリクス
+Lead with counts (files scanned, broken links, critical, warning, info), then one block per flagged file:
 
 ```markdown
-## Audit Summary
-
-| Metric | Value |
-|--------|-------|
-| Total Markdown files | N |
-| Executable artifacts (low risk) | N |
-| ADRs (low risk) | N |
-| Prose docs (high risk) | N |
-| API docs (high risk) | N |
-| Inline overviews (medium risk) | N |
-| Prose-to-executable ratio | N:M |
-| Files >90 days old referencing "current" state | N |
-| Broken internal links | N |
+### <path>
+- Type / Severity / Last commit: <type> / <severity> / YYYY-MM-DD
+- Says: <the claim>
+- Code shows: <the evidence, with file:line>
+- Action: delete | replace with pointer | convert to ADR | convert to test
 ```
 
-#### 3b: 個別ファイルレポート
+### 4. Propose fixes
 
-フラグされた各ファイルについて：
+- **Prose that duplicates code or config**: replace with pointers to the files that hold the truth, or delete.
+- **A decision and its reasons**: convert to an ADR with `adr-authoring` (example in [adr-template.md](references/adr-template.md)).
+- **A behavioral spec**: convert to a test, so CI enforces it.
+- **A broken link**: fix the target or remove the link.
 
-```markdown
-### <file_path>
-
-- **Type**: Prose description | API documentation | Inline architecture overview
-- **Last updated**: YYYY-MM-DD (N days ago)
-- **Severity**: critical | warning | info
-- **What it says**: <ファイルの主張の要約>
-- **What code shows**: <実際のコードとの差異、検出できた場合>
-- **Recommended action**: delete | convert to ADR | replace with pointer | convert to test
-- **Rationale**: <理由>
-```
-
-**Severity の基準**:
-
-| Severity | Condition |
-|----------|-----------|
-| **critical** | コードと明確に矛盾している（積極的に誤解を招く） |
-| **warning** | 90日以上未更新で「現在の状態」を記述（おそらく stale） |
-| **info** | 将来腐敗する可能性があるが、現時点では正確かもしれない |
-
-### Step 4: Suggest remediation
-
-各フラグファイルに対して具体的な修正アクションを提案する。
-
-#### 4a: Prose description → Pointer に変換
-
-散文の説明を、source of truth へのポインターに置き換える：
-
-```markdown
-# Before (rots silently)
-## Database
-We use PostgreSQL 14 with pgvector extension for vector search.
-The connection pool is set to 20 connections max.
-
-# After (self-maintaining)
-## Database
-- Schema: `db/schema.sql`
-- Config: `config/database.yml`
-- Migration history: `db/migrations/`
-```
-
-#### 4b: Decision → ADR に変換
-
-意思決定の記録は ADR フォーマットに変換する。書くときは adr-authoring スキルの規約と雛形に従う。変換の例は [references/adr-template.md](references/adr-template.md) を参照。
-
-#### 4c: Specification → Test に変換
-
-仕様の記述はテストに変換して、コードとの一致を CI で保証する：
-
-```markdown
-# Before (prose spec that rots)
-"The API returns 429 when rate limit exceeded, with Retry-After header"
-
-# After (executable spec)
-test("returns 429 with Retry-After header when rate limited", ...)
-```
-
-#### 4d: 重複ドキュメント → 削除
-
-設定ファイルやコードが既に同じ情報を持っている場合、prose ドキュメントは削除する：
-
-```markdown
-# Delete candidate: docs/linter-config.md
-# Reason: .eslintrc.json is the source of truth, this doc duplicates it
-```
+Apply fixes only when the user asks; the audit itself is read-only.
 
 ## Tips
 
-- **定期実行を推奨**: 月1回程度このスキルを実行し、腐敗の蓄積を防ぐ
-- **CI 連携**: 壊れた内部リンクの検出は CI に組み込むと効果的
-- **ADR の導入**: 初めて ADR を導入する場合、adr-authoring スキルに従い、`docs/adr/` ディレクトリを作成して `0001-record-architecture-decisions.md` から始める
-- **Prose-to-executable ratio**: この比率が高いほど腐敗リスクが高い。目標は executable artifacts が prose docs を上回る状態
-- **CLAUDE.md の監査**: CLAUDE.md 自体も腐敗対象。コマンド例やディレクトリ構造の記述が実態と一致するか確認する
+- Run it monthly, or before handing a repository to a new agent setup.
+- Put the broken-link check in CI: `scan_rot.py` exits 0 and prints JSON; fail the job when `broken_links` is not empty.
+- Version numbers and counts written into prose ("42 checks", "v2.1") rot fastest. Point to where the number lives instead.

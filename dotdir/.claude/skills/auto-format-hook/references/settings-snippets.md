@@ -1,10 +1,6 @@
-# settings.json Hook Snippets
+# settings.json Hook Entry
 
-This file contains the JSON snippets to add to `.claude/settings.json` for wiring up the auto-format hooks.
-
-## PostToolUse Hook Entry
-
-Add this to your project's `.claude/settings.json` under the `hooks` key:
+Register the hook in the project's committed `.claude/settings.json`, so everyone who opens the repo gets it. `$CLAUDE_PROJECT_DIR` keeps the path valid whatever the current directory is.
 
 ```json
 {
@@ -15,7 +11,8 @@ Add this to your project's `.claude/settings.json` under the `hooks` key:
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/scripts/hooks/post-edit-autoformat.sh"
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/scripts/hooks/post-edit-autoformat.sh",
+            "timeout": 30
           }
         ]
       }
@@ -24,162 +21,29 @@ Add this to your project's `.claude/settings.json` under the `hooks` key:
 }
 ```
 
-### With Environment Variables
+Merge this into an existing `hooks` object rather than replacing it. A personal-only variant goes in `.claude/settings.local.json` (git-ignored) with the same shape.
 
-If you need to pass extra configuration:
+## Living with ECC
 
-```json
-{
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "LINT_SEVERITY=error bash ~/.claude/scripts/hooks/post-edit-autoformat.sh"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+When the ECC plugin is enabled in the same environment:
 
-## PreToolUse Config Protection Hook Entry (Optional)
+| Stack | ECC default | This hook |
+|---|---|---|
+| TS/JS | Records edited files; at Stop, formats them (Biome/Prettier) and runs `tsc --noEmit` | Drop the TS/JS branch unless teammates without ECC need it |
+| Python | `ruff format --check` only; fixes only with `ECC_QUALITY_GATE_FIX=true`, logs only with `ECC_QUALITY_GATE_STRICT=true` | Formats, auto-fixes, reports remaining findings to Claude |
+| Go | `gofmt` only with `ECC_QUALITY_GATE_FIX=true`; no lint | Formats and lints |
+| Rust | Nothing | `cargo fmt` |
 
-Add this alongside the PostToolUse hook to prevent linter config tampering:
+Both formatting the same file is harmless (formatters are idempotent), only slower.
 
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.claude/scripts/hooks/pre-edit-protect-config.sh"
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.claude/scripts/hooks/post-edit-autoformat.sh"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+## Verifying
 
-## Full Example: Combined settings.json
+1. Pipe a fake payload in (see [hook-patterns.md](./hook-patterns.md#testing-without-a-session)).
+2. In a session, `/hooks` lists the registered hook; run `claude --debug` if it does not fire.
 
-A complete `.claude/settings.json` with both hooks and typical permissions:
-
-```json
-{
-  "permissions": {
-    "allow": [
-      "Bash(npm run lint)",
-      "Bash(npm run format)",
-      "Bash(ruff check *)",
-      "Bash(ruff format *)",
-      "Bash(gofmt *)",
-      "Bash(golangci-lint run *)",
-      "Bash(cargo fmt *)",
-      "Bash(cargo clippy *)"
-    ]
-  },
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.claude/scripts/hooks/pre-edit-protect-config.sh"
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.claude/scripts/hooks/post-edit-autoformat.sh"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-## Per-Project Overrides
-
-If a project uses a different formatter, override at the project level in `.claude/settings.local.json`:
-
-```json
-{
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.claude/scripts/hooks/post-edit-autoformat.sh"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-## User-Level vs Project-Level Installation
-
-| Location | File | Scope |
-|----------|------|-------|
-| `~/.claude/settings.json` | User global | All projects |
-| `<project>/.claude/settings.json` | Project | This project only |
-| `<project>/.claude/settings.local.json` | Project local (gitignored) | This project, this machine |
-
-**Recommendation**: Install the hook script at the user level (`~/.claude/scripts/hooks/`) and the settings.json entry at the project level so each project opts in explicitly.
-
-## Hook Environment Variables
-
-The following environment variables are available inside hook scripts:
-
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `CLAUDE_FILE_PATH` | Absolute path to the file being edited | `/home/user/project/src/index.ts` |
-| `CLAUDE_TOOL_NAME` | Name of the tool that was invoked | `Edit`, `Write`, `MultiEdit` |
-
-## Verifying the Hook Works
-
-After installation, test by editing a file with intentional formatting issues:
-
-1. Open a Claude Code session in your project
-2. Ask Claude to write a file with bad formatting (e.g., wrong indentation, missing semicolons)
-3. Check that the hook output appears in the conversation showing format/lint results
-4. Verify the file was auto-formatted on disk
-
-## Troubleshooting
-
-| Issue | Cause | Fix |
-|-------|-------|-----|
-| Hook not firing | Matcher does not match tool name | Verify matcher regex: `Edit\|Write\|MultiEdit` |
-| Permission denied | Script not executable | `chmod +x ~/.claude/scripts/hooks/post-edit-autoformat.sh` |
-| Tool not found | Formatter/linter not in PATH | Install the tool or check PATH in hook script |
-| No output | File extension not handled | Add the extension to the case statement in the hook script |
-| ANSI codes in output | strip_ansi not working | Verify sed command; on macOS may need `gsed` |
+| Symptom | Likely cause |
+|---|---|
+| Never fires | Matcher typo, or the script is not executable |
+| Fires but does nothing | Script reads a file path from an env var instead of stdin JSON |
+| Output ignored | `hookSpecificOutput` without `hookEventName`, or non-JSON text on stdout |
+| Slow edits | A crate- or repo-wide linter in the per-edit path; move it to a Stop hook or CI |

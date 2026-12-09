@@ -36,7 +36,7 @@ EXAMPLE:
 | Language | Primary Tool | Custom Rule Format |
 |----------|-------------|-------------------|
 | TypeScript/JS | ESLint custom plugin or ast-grep | Rule module with instructive message |
-| Python | ast-grep or pylint custom checker | Checker class with message template |
+| Python | ast-grep or pylint custom checker (Ruff cannot load custom rules) | Checker class with message template |
 | Go | golangci-lint + go/analysis | Analyzer with Diagnostic message |
 | Rust | Clippy (limited) + custom cargo tool | Compile error with help annotation |
 | Any language | **ast-grep** (universal fallback) | YAML pattern with message field |
@@ -139,7 +139,21 @@ mkdir -p .ast-grep/rules
 # プロジェクトローカルプラグインとして生成
 mkdir -p eslint-rules/rules
 mkdir -p eslint-rules/tests
-# eslint.config.js (flat config) または .eslintrc に登録
+```
+
+npm に公開せず、eslint.config.js の中で仮の plugin として登録する（ESLint の flat config。v10 で `.eslintrc` 形式は廃止され、現行の CLI の選択肢の一覧に `--rulesdir` はない）:
+
+```js
+// eslint.config.js
+import { defineConfig } from "eslint/config";
+import noDirectDbImport from "./eslint-rules/rules/no-direct-db-import.js";
+
+export default defineConfig([
+  {
+    plugins: { local: { rules: { "no-direct-db-import": noDirectDbImport } } },
+    rules: { "local/no-direct-db-import": "error" },
+  },
+]);
 ```
 
 #### pylint custom checker を使う場合
@@ -155,9 +169,8 @@ mkdir -p pylint_custom/checkers
    - 生成したルールを既存設定に組み込む
    - 新しい設定ファイルが必要な場合は作成
 
-2. **PostToolUse hook の更新**（存在する場合）
-   - ファイル保存時に lint が走るよう hook を設定
-   - Claude Code の hooks 設定に ast-grep / eslint を追加
+2. **編集のたびに走らせる**（任意）
+   - auto-format-hook のフックに ast-grep / eslint の行を足すと、違反のメッセージ（WHY・FIX 付き）が編集の直後に Claude へ返る
 
 3. **CI への組み込みガイド**（推奨のみ、自動適用はしない）
    ```yaml
@@ -171,8 +184,8 @@ mkdir -p pylint_custom/checkers
    # ast-grep の場合
    npx @ast-grep/cli scan --rule .ast-grep/rules/<rule-id>.yml <target-file>
 
-   # ESLint の場合
-   npx eslint --rulesdir eslint-rules/rules <target-file>
+   # ESLint の場合（eslint.config.js に登録済みのルールが走る）
+   npx eslint <target-file>
 
    # pylint の場合
    pylint --load-plugins=pylint_custom.checkers <target-file>
