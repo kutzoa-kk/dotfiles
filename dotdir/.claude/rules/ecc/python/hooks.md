@@ -9,10 +9,7 @@ paths:
 
 ## PostToolUse Hooks
 
-Configure in `~/.claude/settings.json`:
-
-- **black/ruff**: Auto-format `.py` files after edit
-- **mypy/pyright**: Run type checking after editing `.py` files
+Format and lint each edited `.py` file with Ruff (`ruff check --fix`, then `ruff format`) and report what remains; the `auto-format-hook` skill sets this up as a project hook. Type-check the whole project (mypy/pyright) in a Stop hook or CI rather than after every edit.
 
 ## Warnings
 

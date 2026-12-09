@@ -16,6 +16,54 @@
       "commit": "3e371a097076f9d8446ddaac0d8a503c50af8327",
       "mode": "adapted",
       "dest": "dotdir/.claude/skills/mclab-slide-design/references/slide-slop-checklist.md"
+    },
+    {
+      "name": "ecc-rules-common",
+      "repo": "affaan-m/everything-claude-code",
+      "path": "rules/common",
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "mode": "adapted",
+      "dest": "dotdir/.claude/rules/ecc/common"
+    },
+    {
+      "name": "ecc-rules-python",
+      "repo": "affaan-m/everything-claude-code",
+      "path": "rules/python",
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "mode": "adapted",
+      "dest": "dotdir/.claude/rules/ecc/python"
+    },
+    {
+      "name": "ecc-rules-react",
+      "repo": "affaan-m/everything-claude-code",
+      "path": "rules/react",
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "mode": "adapted",
+      "dest": "dotdir/.claude/rules/ecc/react"
+    },
+    {
+      "name": "ecc-rules-swift",
+      "repo": "affaan-m/everything-claude-code",
+      "path": "rules/swift",
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "mode": "adapted",
+      "dest": "dotdir/.claude/rules/ecc/swift"
+    },
+    {
+      "name": "ecc-rules-typescript",
+      "repo": "affaan-m/everything-claude-code",
+      "path": "rules/typescript",
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "mode": "adapted",
+      "dest": "dotdir/.claude/rules/ecc/typescript"
+    },
+    {
+      "name": "ecc-rules-web",
+      "repo": "affaan-m/everything-claude-code",
+      "path": "rules/web",
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "mode": "adapted",
+      "dest": "dotdir/.claude/rules/ecc/web"
     }
   ]
 }
