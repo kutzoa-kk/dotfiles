@@ -115,7 +115,7 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|SendMessage",
         "hooks": [
           {
             "type": "command",
@@ -163,7 +163,7 @@
         ]
       },
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|SendMessage",
         "hooks": [
           {
             "type": "command",
