@@ -113,6 +113,16 @@
             "command": "~/.claude/scripts/preserve-file-permissions.sh"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 -I -S \"$HOME/Library/Application Support/brain/current/src/brain/session_hook.py\" --state /Users/kkmac/ai-agent-ops/.brain/sessions || true",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -151,6 +161,16 @@
             "command": "[ -n \"$SUPERSET_HOME_DIR\" ] && [ -x \"$SUPERSET_HOME_DIR/hooks/notify.sh\" ] && SUPERSET_AGENT_ID=claude \"$SUPERSET_HOME_DIR/hooks/notify.sh\" || true"
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 -I -S \"$HOME/Library/Application Support/brain/current/src/brain/session_hook.py\" --state /Users/kkmac/ai-agent-ops/.brain/sessions || true",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PermissionRequest": [
@@ -181,6 +201,15 @@
             "command": "[ -n \"$SUPERSET_HOME_DIR\" ] && [ -x \"$SUPERSET_HOME_DIR/hooks/notify.sh\" ] && SUPERSET_AGENT_ID=claude \"$SUPERSET_HOME_DIR/hooks/notify.sh\" || true"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 -I -S \"$HOME/Library/Application Support/brain/current/src/brain/session_hook.py\" --state /Users/kkmac/ai-agent-ops/.brain/sessions || true",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -189,6 +218,15 @@
           {
             "type": "command",
             "command": "[ -n \"$SUPERSET_HOME_DIR\" ] && [ -x \"$SUPERSET_HOME_DIR/hooks/notify.sh\" ] && SUPERSET_AGENT_ID=claude \"$SUPERSET_HOME_DIR/hooks/notify.sh\" || true"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 -I -S \"$HOME/Library/Application Support/brain/current/src/brain/session_hook.py\" --state /Users/kkmac/ai-agent-ops/.brain/sessions || true",
+            "timeout": 5
           }
         ]
       }
@@ -221,6 +259,15 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 -I -S \"$HOME/Library/Application Support/brain/current/src/brain/session_hook.py\" --state /Users/kkmac/ai-agent-ops/.brain/sessions || true",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -229,6 +276,15 @@
           {
             "type": "command",
             "command": "[ -n \"$SUPERSET_HOME_DIR\" ] && [ -x \"$SUPERSET_HOME_DIR/hooks/notify.sh\" ] && SUPERSET_AGENT_ID=claude \"$SUPERSET_HOME_DIR/hooks/notify.sh\" || true"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 -I -S \"$HOME/Library/Application Support/brain/current/src/brain/session_hook.py\" --state /Users/kkmac/ai-agent-ops/.brain/sessions || true",
+            "timeout": 5
           }
         ]
       }
