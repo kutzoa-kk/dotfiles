@@ -39,7 +39,8 @@ class RunInfo:
 from mlflow.tracking import MlflowClient
 from mlflow.entities import ViewType
 
-client = MlflowClient(tracking_uri="http://localhost:5000")
+client = MlflowClient(tracking_uri="sqlite:///mlflow.db")  # local projects (MLflow's default backend)
+# client = MlflowClient(tracking_uri="http://localhost:5000")  # tracking server
 # Or from environment: MLFLOW_TRACKING_URI
 ```
 
@@ -98,7 +99,7 @@ deleted = [r for r in all_runs if r.info.lifecycle_stage == "deleted"]
 import wandb
 
 api = wandb.Api()
-# Requires WANDB_API_KEY environment variable
+# Requires W&B credentials: run `wandb login` once, or set the W&B API key environment variable
 ```
 
 ### Query All Runs
@@ -185,8 +186,9 @@ def neptune_to_run_info(row) -> RunInfo:
 python experiment_audit.py \
     --project-dir . \
     --backend mlflow \
-    --tracking-uri http://localhost:5000 \
+    --tracking-uri sqlite:///mlflow.db \
     --experiment-name my-experiment
+# a tracking server instead: --tracking-uri http://localhost:5000 (the script's default)
 ```
 
 ### W&B

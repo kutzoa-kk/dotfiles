@@ -38,7 +38,7 @@ Backend arguments:
 
 | Backend | Required Arguments |
 |---------|-------------------|
-| MLflow | `--tracking-uri <URI> --experiment-name <NAME>` |
+| MLflow | `--tracking-uri <URI> --experiment-name <NAME>` (local projects: `sqlite:///mlflow.db`; the default is a server at `http://localhost:5000`) |
 | W&B | `--entity <TEAM> --wandb-project <PROJECT>` |
 | Local | `--runs-dir <PATH>` (default: `data/processed/runs/`) |
 

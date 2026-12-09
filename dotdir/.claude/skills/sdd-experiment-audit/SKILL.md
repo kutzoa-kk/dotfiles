@@ -28,7 +28,7 @@ Determine the experiment tracking backend:
 
 | Backend | Required Arguments |
 |---------|-------------------|
-| MLflow | `--backend mlflow --tracking-uri <URI> --experiment-name <NAME>` |
+| MLflow | `--backend mlflow --tracking-uri <URI> --experiment-name <NAME>` (local projects: `sqlite:///mlflow.db`; the default is a server at `http://localhost:5000`) |
 | W&B | `--backend wandb --entity <TEAM> --wandb-project <PROJECT>` |
 | Local | `--backend local --runs-dir <PATH>` (default: `data/processed/runs/`) |
 

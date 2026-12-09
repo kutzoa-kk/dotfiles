@@ -133,7 +133,7 @@ or
 ```
 
 **Fix procedure**:
-1. Run `sdd-ml-init` skill to generate the schema
+1. Run the `sdd-ml-experiment` skill (Part A) to generate the schema
 2. Or manually create `feature_availability.yaml` with the required structure
 3. Populate `inference_available` with features that will be available at inference time
 

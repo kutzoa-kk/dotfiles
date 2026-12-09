@@ -16,7 +16,7 @@ seed: 42
 run_name: ${model.name}_${features.name}_${split.name}_seed${seed}
 
 mlflow:
-  tracking_uri: mlruns
+  tracking_uri: sqlite:///${hydra:runtime.cwd}/mlflow.db   # MLflow's local default backend; absolute so hydra.job.chdir cannot move it (./mlruns file store is maintenance-only)
   experiment_name: ${project_name}
 
 data:
@@ -68,12 +68,14 @@ import mlflow
 from omegaconf import OmegaConf
 
 def log_experiment(cfg, model, split_index, pipeline):
+    mlflow.set_tracking_uri(cfg.mlflow.tracking_uri)
     mlflow.set_experiment(cfg.mlflow.experiment_name)
     with mlflow.start_run(run_name=cfg.run_name):
         mlflow.log_dict(OmegaConf.to_container(cfg), "hydra_config.yaml")
         mlflow.log_dict(split_index, "split_index.json")
-        mlflow.sklearn.log_model(model, "model")
-        mlflow.sklearn.log_model(pipeline, "preprocessing_pipeline")
+        # MLflow 3: name= replaces the deprecated artifact_path argument
+        mlflow.sklearn.log_model(model, name="model")
+        mlflow.sklearn.log_model(pipeline, name="preprocessing_pipeline")
 ```
 
 ## Weights & Biases Alternative

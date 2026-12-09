@@ -121,7 +121,9 @@ def aggregate_steps(
             expr = _get_agg_expr(col, stat_name)
             agg_exprs.append(expr.alias(f"{col}_{stat_name}"))
 
-    return step_df.group_by(group_cols).agg(agg_exprs)
+    # group_by does not keep row order (and Polars 2 runs joins/group_bys on the streaming engine).
+    # Sort so everything downstream that uses row positions (X/y arrays, CV index arrays) sees the same rows each run.
+    return step_df.group_by(group_cols).agg(agg_exprs).sort(group_cols)
 
 
 def _get_agg_expr(col: str, stat: str) -> pl.Expr:
@@ -173,7 +175,8 @@ def load_data(cfg: DictConfig) -> pl.DataFrame:
     # Example:
     # labels = pl.read_csv(Path(cfg.data.label_path))
     # features = pl.read_parquet(Path(cfg.data.feature_path))
-    # return labels.join(features, on=cfg.data.join_keys, how="inner")
+    # return labels.join(features, on=cfg.data.join_keys, how="inner").sort(cfg.data.join_keys)
+    # (sort after joins: row order is not guaranteed, and row positions feed X/y and the CV indices)
     raise NotImplementedError("Implement data loading based on your data sources")
 
 
