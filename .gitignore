@@ -123,6 +123,8 @@ dotdir/.codex/config.toml
 !/dotdir/.claude/skills/backlog-notation/**
 !/dotdir/.claude/skills/backlog-workflow/
 !/dotdir/.claude/skills/backlog-workflow/**
+!/dotdir/.claude/skills/deliverable-storage/
+!/dotdir/.claude/skills/deliverable-storage/**
 # 自宅の InvenTree の在庫を引く手引き（住所と鍵はキーチェーン。ここには書かない）
 !/dotdir/.claude/skills/inventree/
 !/dotdir/.claude/skills/inventree/**

@@ -6,6 +6,7 @@ macOS dotfiles repository. Setup instructions and directory structure are in [RE
 
 - `make link` でシンボリックリンクを作成。`dotdir/` 配下のファイルが `$HOME` にリンクされる
 - リンク戦略はツールごとに異なる。詳細は `.bin/link.sh` を参照
+- Backlog プロジェクト: なし（このリポジトリの作業は Backlog に起票しない。コミットに課題キーも付けない）
 
 ## Codex セッション開始時
 
