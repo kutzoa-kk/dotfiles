@@ -77,7 +77,7 @@ inv "/api/part/?category=<電解コンデンサのpk>&parameters=true&limit=1000
   | "\(.pk)\t\(.name)\t在庫 \(.in_stock)"'
 ```
 
-登録だけあって在庫が 0 の部品も返る。手持ちだけを見るときは `select` に `and .in_stock > 0` を足す。`in_stock` は全部の置き場所の合計。どの箱にあるかは `inv "/api/stock/?part=<pk>&location_detail=true"` の `location_detail.pathstring` で見る。
+登録だけあって在庫が 0 の部品も返る。手持ちだけを見るときは `select` に `and .in_stock > 0` を足す。`in_stock` は全部の置き場所の合計。どの箱にあるかは `inv "/api/stock/?part=<pk>&in_stock=true&location_detail=true"` の `location_detail.pathstring` で見る。
 
 ## 在庫の数を変える
 
@@ -91,7 +91,138 @@ inv "/api/part/?category=<電解コンデンサのpk>&parameters=true&limit=1000
 
 変えた後は `GET /api/stock/<pk>/` の `quantity` で結果を確かめ、本人に報告する。
 
-使い切った在庫は、行と履歴を 0 のまま残す（本人の決まり）。InvenTree は在庫ごとの `delete_on_deplete` が `true` だと 0 になった行を履歴ごと消すので、新しく入れるときは上のとおり `false` を付ける。引く前に `GET /api/stock/<pk>/` の `delete_on_deplete` が `true` なら、先に `PATCH` で `false` にする。手持ちだけを見るときは、在庫の一覧に `in_stock=true` を付けるか、`quantity > 0` で絞る。
+使い切った在庫は、行と履歴を 0 のまま残す（本人の決まり）。InvenTree は在庫ごとの `delete_on_deplete` が `true` だと 0 になった行を履歴ごと消すので、新しく入れるときは上のとおり `false` を付ける。引く前に `GET /api/stock/<pk>/` の `delete_on_deplete` が `true` なら、先に `PATCH` で `false` にする。手持ちだけを見るときは、在庫の一覧に `in_stock=true` を付ける。`quantity > 0` では絞れない（組み立てで使った行は、数が残ったまま手持ちから外れる。「組み立て」）。
+
+## 部品表と不足
+
+組み立てる物（LED 配線など）の部品の一覧を InvenTree に置き、手持ちを当てて不足を出す。不足の発注は「発注と入庫」、組み立てて使った分を引くのは「組み立て」で行う。
+
+| 物 | 口 | 作るときの中身 |
+| --- | --- | --- |
+| 組み立て品 | `/api/part/` | `{"name", "category", "description", "assembly": true, "component": false, "purchaseable": false}` |
+| 部品 | `/api/part/` | `{"name", "category", "description", "units"}`。`component` と `purchaseable` は既定で `true`。電線など長さで使う物は `"units": "m"` |
+| 店 | `/api/company/` | `{"name": "マルツ", "is_supplier": true}` |
+| 店の部品 | `/api/company/part/` | `{"part", "supplier": 店, "SKU": 店の商品番号, "pack_quantity": "10"}`。`pack_quantity` は 1 パックの数（文字列。1 個売りは `"1"`）。値段は入れない（`ai-agent` に値段の権限が無い） |
+| 部品表の行 | `/api/bom/` | `{"part": 組み立て品, "sub_part": 部品, "quantity": 1 つ作るのに要る数}`。`0.5` のような小数も入る |
+| 代わりの部品 | `/api/bom/substitute/` | `{"bom_item": 行, "part": 代わりの部品}`。手持ちの別の部品で賄うとき。その在庫も不足の計算に入る |
+| 組み立ての指示 | `/api/build/` | `{"part": 組み立て品, "quantity": 作る数, "reference": 番号, "title": "…"}`。番号は `inv /api/build/ -X OPTIONS \| jq -r .actions.POST.reference.default` が次の番号を返す |
+
+`ai-agent` は消せないので、作る前に必ず探し、あればそれを使う。同じ手順を 2 回流しても重ならない。探す・作るが失敗したら（時間切れ・400 など）、そこで止める。失敗を「無い」と取り違えて作り進めると、消せない重複ができる。シェルは呼び出しごとに新しいので、止めるのは `|| exit 1` でよい。
+
+```sh
+# 一覧から条件に合う 1 件の pk を返す。無ければ空で成功、取れなければ失敗。条件の中の値は --arg・--argjson で渡す
+pk_of() { local u=$1 f=$2 j; shift 2; j=$(inv "$u") || return 1; jq -r "$@" "[.results[] | select($f) | .pk][0] // empty" <<<"$j"; }
+# 作って pk を返す（応答が配列でも 1 件でも）。失敗したら理由を見せて失敗を返す
+make() { local j; j=$(inv "$1" -X POST -d "$2") || { printf '%s\n' "$j" >&2; return 1; }; jq -er 'if type == "array" then .[0].pk else .pk end' <<<"$j"; }
+
+c=$(pk_of "/api/part/category/?parent=1&limit=1000" '.name == $n' --arg n 電源) || exit 1   # 最上位は parent= の代わりに top_level=true
+[ -n "$c" ] || c=$(make /api/part/category/ "$(jq -cn --arg n 電源 '{name: $n, parent: 1}')") || exit 1
+p=$(pk_of "/api/part/?search=$(jq -rn --arg q "$name" '$q|@uri')&limit=100" '.name == $n' --arg n "$name") || exit 1
+shop=$(pk_of "/api/company/?is_supplier=true&limit=100" '.name == $n' --arg n マルツ) || exit 1
+s=$(pk_of "/api/company/part/?supplier=$shop&SKU=$sku&limit=10" 'true') || exit 1
+r=$(pk_of "/api/bom/?part=$asm&limit=1000" '.sub_part == $p' --argjson p "$p") || exit 1
+x=$(pk_of "/api/bom/substitute/?bom_item=$r&limit=100" '.part == $p' --argjson p "$alt") || exit 1
+b=$(pk_of "/api/build/?part=$asm&outstanding=true&limit=100" 'true') || exit 1   # 開いている組み立ての指示
+```
+
+組み立ての指示は、開いている物（`outstanding=true`）があればそれを使う。新しく作るのは、本人に部品の準備や発注を頼まれ、開いている指示が無いときだけ。
+
+この節から「組み立て」までの変数は pk で、`$shop` は店、`$asm` は組み立て品、`$b` は組み立ての指示、`$po` は発注、`$loc` は置き場所、`$alt` は代わりの部品。`$name`・`$sku` は作る部品の名前と店の商品番号。
+
+部品の名前は「種類 規格 メーカー 型番」にする（例 `ヒューズ 7.5A ミニ平型 エスコ EA758ZR-12`）。規格は名前と説明（`description`）に書き、新しいパラメーターの型は作らない。
+
+不足は、組み立ての指示の行（`/api/build/line/`）から出す。`quantity` は作る数の分の要る数で、手持ち（`available_stock`）、代わりの部品の手持ち（`available_substitute_stock`）、型違いの手持ち（`available_variant_stock`）と、割り当て済みの数（`allocated`）を引いた残りが不足になる。
+
+```sh
+inv "/api/build/line/?build=<組み立ての指示のpk>&part_detail=true&limit=1000" | jq -r '.results[]
+  | (.quantity - .allocated - .available_stock - .available_substitute_stock - .available_variant_stock) as $s
+  | select($s > 0) | "\(.part)\t\(.part_detail.name)\t不足 \($s) \(.part_detail.units)"'
+```
+
+「あと N 個作るなら何が足りないか」と聞かれただけのときは、組み立ての指示を作らず、部品表の行から読み取りだけで出す（指示は消せないので、仮の問いでは作らない）。`on_order` は、まだ届いていない発注の数で、注文前の下書きの分も含む（個数。10 個入りを 1 パック頼めば 10）。下書きか発注済みかは、発注の `status`（10 が下書き、20 が発注済み）で見分ける。手持ちの数は、開いている組み立ての指示の取り分を引いていない。開いている組み立ての指示（`/api/build/?part=$asm&outstanding=true`）があれば、その残りの数（`quantity - completed`）を N に足して出し、「今の指示の分を含めて」と添えて答える。
+
+```sh
+inv "/api/bom/?part=$asm&sub_part_detail=true&limit=1000" | jq -r --argjson n 1 '.results[]
+  | (.quantity * $n - .available_stock - .available_substitute_stock - .available_variant_stock) as $s
+  | select($s > 0) | "\(.sub_part_detail.name)\t不足 \($s) \(.sub_part_detail.units)\t発注中 \(.on_order // 0)"'
+```
+
+## 発注と入庫
+
+発注の下書きは、本人に頼まれたときだけ作る。注文（店での購入）は本人が行い、AI は買わない。
+
+1. 下書きを作る。店ごとに 1 つ。同じ店の下書き（`status` が 10）が既にあれば、それに行を足す。同じ店に発注済みで届いていない発注（`status` が 20）があれば、不足の式は届いていない分を引かないので、同じ物を二重に頼まないよう、作らずに本人に聞く
+
+   ```sh
+   p20=$(pk_of "/api/order/po/?supplier=$shop&outstanding=true&limit=100" '.status == 20') || exit 1
+   [ -z "$p20" ] || { echo "発注済みで届いていない発注（pk $p20）がある。本人に聞く"; exit 1; }
+   po=$(pk_of "/api/order/po/?supplier=$shop&outstanding=true&limit=100" '.status == 10') || exit 1
+   [ -n "$po" ] || po=$(make /api/order/po/ "$(jq -cn --argjson s $shop --arg r "$(inv /api/order/po/ -X OPTIONS | jq -r .actions.POST.reference.default)" \
+     '{supplier: $s, reference: $r, description: "LED 配線の不足"}')") || exit 1
+   ```
+
+2. 不足の行を、店の部品のパックの数で割って切り上げ、行にする。行の `part` は店の部品の pk、`quantity` はパックの数（ヒューズ 10 個入りの不足 2 なら 1）。電線など長さの物も、売る単位に切り上がる（1 m 単位なら不足 0.5 m は 1）。値段は入れない。この店に店の部品が無い部品と、下書きに既にあって数が違う行は、作らずに「本人に示す」として出すので、表にして本人に見せる（別の店で頼むか、行を直すかを聞く）
+
+   ```sh
+   sp=$(inv "/api/company/part/?supplier=$shop&limit=1000" | jq -c '[.results[] | {key: (.part|tostring), value: {pk, pack: .pack_quantity_native}}] | from_entries') || exit 1
+   have=$(inv "/api/order/po-line/?order=$po&limit=1000" | jq -c '[.results[] | {key: (.part|tostring), value: {pk, quantity}}] | from_entries') || exit 1
+   lines=$(inv "/api/build/line/?build=$b&limit=1000" | jq -c --argjson sp "$sp" --argjson have "$have" '.results[]
+     | (.quantity - .allocated - .available_stock - .available_substitute_stock - .available_variant_stock) as $s
+     | select($s > 0) | .part as $part | $sp[$part|tostring] as $x
+     | if $x == null then {show: "この店に無い", part: $part, short: $s}
+       else {part: $x.pk, quantity: (($s / $x.pack) | ceil)} as $l | $have[$x.pk|tostring] as $h
+       | if $h == null then $l elif $h.quantity == $l.quantity then empty
+         else {show: "下書きの行と数が違う", line: $h.pk, now: $h.quantity, need: $l.quantity} end end') || exit 1
+   printf '%s\n' "$lines" | while read -r l; do
+     [ -n "$l" ] || continue
+     if jq -e 'has("show")' <<<"$l" >/dev/null; then echo "本人に示す: $l"
+     else make /api/order/po-line/ "$(jq -c --argjson o $po '. + {order: $o}' <<<"$l")" >/dev/null || exit 1; fi
+   done
+   ```
+
+3. 本人に、店・商品番号・品名・数の表で示す。電線など長さで売る物は、店の売る単位と数が合うかを本人に確かめてもらう
+
+   ```sh
+   inv "/api/order/po-line/?order=$po&part_detail=true&limit=1000" | jq -r '.results[]
+     | "| \(.supplier_part_detail.SKU // .part_detail.SKU) | \(.internal_part_name) | \(.quantity + 0) |"'
+   ```
+
+4. 本人が注文したと言ったら「発注済み」にする：`inv /api/order/po/$po/issue/ -X POST -d '{}'`（`status` が 20 になる）。注文の中身が下書きと違えば、先に行を `PATCH` で直す
+5. 届いたら、置き場所（本人の実物の箱の名前。無ければ聞いて `/api/stock/location/` に作る）へ受け入れる。`quantity` は行と同じパックの数で、在庫は個数（パック × 1 パックの数）で入る
+
+   ```sh
+   body=$(inv "/api/order/po-line/?order=$po&limit=1000" | jq -c --argjson loc $loc \
+     '{location: $loc, items: [.results[] | select(.received < .quantity) | {line_item: .pk, quantity: (.quantity - .received), location: $loc}]}')
+   inv /api/order/po/$po/receive/ -X POST -d "$body"
+   ```
+
+6. 受け入れた在庫は `delete_on_deplete: false` で入る（1.7.4 で確かめた）。念のため確かめ、`true` の行があれば `false` に直す（使い切っても行と履歴を残すため。「在庫の数を変える」）。全部の行を受け入れると、発注は自動で「完了」（`status` が 30）になる
+
+   ```sh
+   inv "/api/stock/?purchase_order=$po&limit=1000" | jq -r '.results[] | select(.delete_on_deplete) | .pk' |
+     while read -r s; do inv /api/stock/$s/ -X PATCH -d '{"delete_on_deplete": false}' >/dev/null; done
+   ```
+
+## 組み立て
+
+部品がそろったら、組み立ての指示で部品を割り当て、出来上がりを在庫に入れ、使った部品を引く。割り当てと完成は InvenTree の裏方の作業で動くので、すぐ返る応答（`task_id`）の後、結果が変わるまで数秒待って確かめる。
+
+1. 割り当てる。代わりの部品（`substitutes`）も使い、置き場所をまたいでよい（`interchangeable`）
+
+   ```sh
+   inv /api/build/$b/auto-allocate/ -X POST -d '{"substitutes": true, "interchangeable": true}'
+   # 全行が割り当て済みになれば 0。足りない行があれば、その部品の在庫が無いか、型番の違う部品
+   inv "/api/build/line/?build=$b&limit=1000" | jq '[.results[] | select(.allocated < .quantity)] | length'
+   ```
+
+   1 行だけ手で割り当てるときは `POST /api/build/$b/allocate/` に `{"items": [{"build_line": 行, "stock_item": 在庫のpk, "quantity": 数}]}`。
+
+2. 始める：`inv /api/build/$b/issue/ -X POST -d '{}'`（`status` が 10 から 20）
+3. 出来上がりを作る：`inv /api/build/$b/create-output/ -X POST -d '{"quantity": <作る数>}'`。応答は配列で、`.[0].pk` が出来上がりの在庫（まだ組み立て中）。打ち直す前に `inv "/api/stock/?build=$b&is_building=true&limit=100"` で既にあるかを見る（二重に作らないため）
+4. 完成にする：`inv /api/build/$b/complete/ -X POST -d '{"outputs": [{"output": <出来上がりのpk>}], "location": <置き場所のpk>}'`。組み立て品の在庫が増える。この時点では部品はまだ割り当てたままで、減らない
+5. 閉じる：`inv /api/build/$b/finish/ -X POST -d '{}'`（`status` が 40）。割り当てた部品が、ここで全部引かれる。一部だけ先に引きたいときは `/api/build/$b/consume/` があるが、通常は使わない
+
+使った部品の在庫は、数が 0 になるのではなく、「組み立ての指示で使った」印（`consumed_by`）が付いて手持ちから外れる（`in_stock: false`）。数と行はそのまま残り、一部だけ使ったときは使った分が別の行に分かれる。手持ちを数えるときは、在庫の一覧に `in_stock=true` を付ける。
 
 ## つながらないとき
 
@@ -111,7 +242,7 @@ jq -r --argjson c <電解コンデンサのpk> '
   | ([.parameters[] | {(.template_detail.name): .data_numeric}] | add // {}) as $v
   | select(($v["容量"] // 0) >= 1000 and ($v["耐圧"] // 0) >= 25)
   | "\(.pk)\t\(.name)\t在庫 \(.in_stock)"' "$s"
-jq -r --argjson p <部品のpk> '.stock[] | select(.part == $p)
+jq -r --argjson p <部品のpk> '.stock[] | select(.part == $p and .in_stock)
   | "\(.quantity)\t\(.location_detail.pathstring // "置き場所なし")"' "$s"   # どの箱にあるか
 ```
 
@@ -119,4 +250,4 @@ jq -r --argjson p <部品のpk> '.stock[] | select(.part == $p)
 
 ## 確かめた版
 
-この手引きの呼び方と結果は、InvenTree 1.7.4（API 版 570）で 2026-11-29 に確かめた。InvenTree の版を上げたら、`inv /api/ | jq '{version, apiVersion}'` で版を見て、変わっていれば `/api/schema/?format=json` で口の形を確かめ直す。部品表（`/api/bom/`）・組み立て（`/api/build/`）・発注（`/api/order/po/`）の手順は、使い始めるときに書き足す。
+この手引きの呼び方と結果は、InvenTree 1.7.4（API 版 570）で 2026-11-29 に確かめた。InvenTree の版を上げたら、`inv /api/ | jq '{version, apiVersion}'` で版を見て、変わっていれば `/api/schema/?format=json` で口の形を確かめ直す。「部品表と不足」「発注と入庫」「組み立て」は、2026-12-12 に本番の写しから戻した使い捨ての InvenTree で、LED 配線の 15 品を部品表から入庫・組み立てまで通して確かめた。
