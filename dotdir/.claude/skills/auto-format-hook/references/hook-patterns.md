@@ -1,394 +1,92 @@
-# Hook Script Templates
+# Hook Script Template
 
-This file contains the complete shell script templates for the PostToolUse auto-format hook and the optional PreToolUse config protection hook.
+One script for all stacks. Copy it to `<project>/.claude/scripts/hooks/post-edit-autoformat.sh`, `chmod +x`, and delete the branches the project does not use.
 
-## PostToolUse Hook: post-edit-autoformat.sh
+Input contract (Claude Code hooks reference): the hook receives JSON on **stdin**; for `Edit`/`Write`/`MultiEdit` the edited file is `.tool_input.file_path` (absolute). There is no `CLAUDE_FILE_PATH` or `TOOL_INPUT` environment variable. `CLAUDE_PROJECT_DIR` is set to the project root.
+
+Output contract: to feed text back to Claude without blocking, print `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"..."}}` and exit 0. `hookEventName` is required whenever `hookSpecificOutput` is used.
 
 ```bash
 #!/usr/bin/env bash
-# post-edit-autoformat.sh — PostToolUse hook for auto-formatting after file edits
-# Install to: ~/.claude/scripts/hooks/post-edit-autoformat.sh
-# chmod +x this file after creation
-#
-# This hook:
-#   1. Runs after every Edit/Write tool invocation
-#   2. Detects file type from CLAUDE_FILE_PATH
-#   3. Runs the appropriate formatter (auto-fix)
-#   4. Runs the appropriate linter (report)
-#   5. Outputs hookSpecificOutput JSON if violations remain
-#   6. Always exits 0 (never blocks the agent)
+# .claude/scripts/hooks/post-edit-autoformat.sh — PostToolUse hook (matcher: Edit|Write|MultiEdit)
+# Formats the edited file, auto-fixes what the linter can fix, and reports the
+# remaining findings to Claude. Never blocks: always exits 0.
+set -uo pipefail
 
-set -euo pipefail
+command -v jq >/dev/null 2>&1 || exit 0
+file=$(jq -r '.tool_input.file_path // empty' 2>/dev/null)
+[[ -n "$file" && -f "$file" ]] || exit 0
 
-# ── Environment ──────────────────────────────────────────────────────
-FILE_PATH="${CLAUDE_FILE_PATH:-}"
-TOOL_NAME="${CLAUDE_TOOL_NAME:-}"
+root="${CLAUDE_PROJECT_DIR:-$PWD}"
+case "$file" in "$root"/*) ;; *) exit 0 ;; esac   # only files inside this project
+rel="${file#"$root"/}"
+cd "$root" || exit 0
 
-# Only run for file-editing tools
-case "$TOOL_NAME" in
-  Edit|Write|MultiEdit) ;;
+has() { command -v "$1" >/dev/null 2>&1; }
+bin() { [[ -x "node_modules/.bin/$1" ]] && echo "node_modules/.bin/$1"; }  # project-pinned JS tools only
+report=""
+
+case "$file" in
+  *.py|*.pyi)
+    if has ruff; then
+      # Fix first (removals can leave blank lines). Never auto-remove unused imports (F401): an agent often
+      # adds the import in one edit and uses it in the next; it is still reported below.
+      ruff check --fix --unfixable F401 --quiet "$file" >/dev/null 2>&1
+      ruff format --quiet "$file" >/dev/null 2>&1
+      report=$(ruff check --output-format concise "$file" 2>&1) && report=""
+    fi
+    ;;
+  *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs|*.mts|*.cts)
+    if biome=$(bin biome); then
+      "$biome" check --write "$file" >/dev/null 2>&1
+      report=$("$biome" lint "$file" 2>&1) && report=""
+    elif prettier=$(bin prettier); then
+      "$prettier" --write --log-level warn "$file" >/dev/null 2>&1
+      if eslint=$(bin eslint); then report=$("$eslint" "$file" 2>&1) && report=""; fi
+    fi
+    if oxlint=$(bin oxlint); then
+      out=$("$oxlint" "$file" 2>&1) || report="${report}${out}"
+    fi
+    ;;
+  *.go)
+    has gofmt && gofmt -w "$file" 2>/dev/null
+    has goimports && goimports -w "$file" 2>/dev/null
+    if has golangci-lint; then
+      report=$(golangci-lint run "./$(dirname "$rel")" 2>&1) && report=""
+    elif has go; then
+      report=$(go vet "./$(dirname "$rel")" 2>&1) && report=""
+    fi
+    ;;
+  *.rs)
+    # Clippy checks the whole crate and is slow: run it in a Stop hook or CI, not here.
+    has cargo && cargo fmt --quiet 2>/dev/null
+    ;;
   *) exit 0 ;;
 esac
 
-# Bail if no file path
-[[ -z "$FILE_PATH" ]] && exit 0
-[[ -f "$FILE_PATH" ]] || exit 0
-
-# ── Helpers ──────────────────────────────────────────────────────────
-strip_ansi() {
-  sed 's/\x1b\[[0-9;]*[a-zA-Z]//g'
-}
-
-# Find project root by walking up to find a manifest file
-find_project_root() {
-  local dir="$1"
-  while [[ "$dir" != "/" ]]; do
-    for manifest in package.json pyproject.toml go.mod Cargo.toml; do
-      [[ -f "$dir/$manifest" ]] && echo "$dir" && return 0
-    done
-    dir="$(dirname "$dir")"
-  done
-  return 1
-}
-
-# Output hook result as JSON
-output_result() {
-  local violations="$1"
-  if [[ -n "$violations" ]]; then
-    # Escape for JSON
-    local escaped
-    escaped=$(echo "$violations" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))' 2>/dev/null || echo '""')
-    cat <<JSON
-{
-  "hookSpecificOutput": {
-    "additionalContext": "Lint violations after auto-format:\n" + ${escaped}
-  }
-}
-JSON
-  fi
-}
-
-# Check if a command exists
-has_cmd() {
-  command -v "$1" &>/dev/null
-}
-
-# ── Project Root ─────────────────────────────────────────────────────
-PROJECT_ROOT="$(find_project_root "$(dirname "$FILE_PATH")")" || exit 0
-
-# ── Dispatch by Extension ────────────────────────────────────────────
-EXT="${FILE_PATH##*.}"
-VIOLATIONS=""
-
-case "$EXT" in
-
-  # ── TypeScript / JavaScript ──────────────────────────────────────
-  ts|tsx|js|jsx|mjs|cjs|mts|cts)
-    cd "$PROJECT_ROOT"
-
-    # Format: Biome > Prettier
-    if [[ -f biome.json || -f biome.jsonc ]] && has_cmd npx; then
-      npx --yes @biomejs/biome format --write "$FILE_PATH" 2>/dev/null || true
-    elif has_cmd npx && [[ -f .prettierrc* || -f prettier.config.* ]] 2>/dev/null; then
-      npx --yes prettier --write "$FILE_PATH" 2>/dev/null || true
-    fi
-
-    # Lint: Oxlint > Biome lint > ESLint
-    if has_cmd oxlint; then
-      VIOLATIONS=$(oxlint "$FILE_PATH" 2>&1 | strip_ansi || true)
-    elif [[ -f biome.json || -f biome.jsonc ]] && has_cmd npx; then
-      VIOLATIONS=$(npx --yes @biomejs/biome lint "$FILE_PATH" 2>&1 | strip_ansi || true)
-    elif has_cmd npx && [[ -f .eslintrc* || -f eslint.config.* ]] 2>/dev/null; then
-      VIOLATIONS=$(npx --yes eslint --no-fix "$FILE_PATH" 2>&1 | strip_ansi || true)
-    fi
-    ;;
-
-  # ── Python ───────────────────────────────────────────────────────
-  py|pyi)
-    cd "$PROJECT_ROOT"
-
-    if has_cmd ruff; then
-      # Format first
-      ruff format "$FILE_PATH" 2>/dev/null || true
-      # Then lint with auto-fix, report remaining
-      ruff check --fix "$FILE_PATH" 2>/dev/null || true
-      VIOLATIONS=$(ruff check "$FILE_PATH" 2>&1 | strip_ansi || true)
-    elif has_cmd black; then
-      black --quiet "$FILE_PATH" 2>/dev/null || true
-      if has_cmd flake8; then
-        VIOLATIONS=$(flake8 "$FILE_PATH" 2>&1 | strip_ansi || true)
-      fi
-    fi
-    ;;
-
-  # ── Go ───────────────────────────────────────────────────────────
-  go)
-    cd "$PROJECT_ROOT"
-
-    # Format: gofmt is always available with Go
-    if has_cmd gofmt; then
-      gofmt -w "$FILE_PATH" 2>/dev/null || true
-    fi
-
-    # Also run goimports if available
-    if has_cmd goimports; then
-      goimports -w "$FILE_PATH" 2>/dev/null || true
-    fi
-
-    # Lint: golangci-lint
-    if has_cmd golangci-lint; then
-      VIOLATIONS=$(golangci-lint run --no-fix "$FILE_PATH" 2>&1 | strip_ansi || true)
-    elif has_cmd go; then
-      VIOLATIONS=$(go vet "$FILE_PATH" 2>&1 | strip_ansi || true)
-    fi
-    ;;
-
-  # ── Rust ─────────────────────────────────────────────────────────
-  rs)
-    cd "$PROJECT_ROOT"
-
-    # Format
-    if has_cmd rustfmt; then
-      rustfmt "$FILE_PATH" 2>/dev/null || true
-    elif has_cmd cargo; then
-      cargo fmt -- "$FILE_PATH" 2>/dev/null || true
-    fi
-
-    # Lint: clippy (runs on the whole crate, but we report)
-    if has_cmd cargo; then
-      VIOLATIONS=$(cargo clippy --message-format=short 2>&1 | strip_ansi | head -50 || true)
-    fi
-    ;;
-
-  # ── Unknown extension: skip silently ─────────────────────────────
-  *)
-    exit 0
-    ;;
-esac
-
-# ── Output ───────────────────────────────────────────────────────────
-# Only output if there are actual violations (non-empty, non-whitespace)
-VIOLATIONS=$(echo "$VIOLATIONS" | sed '/^$/d' | head -30)
-if [[ -n "$VIOLATIONS" ]]; then
-  output_result "$VIOLATIONS"
-fi
-
+report=$(printf '%s' "$report" | perl -pe 's/\e\[[0-9;]*[A-Za-z]//g' | sed '/^[[:space:]]*$/d' | head -30)
+[[ -n "$report" ]] || exit 0
+jq -n --arg ctx "Lint findings left in ${rel} after auto-format (fix the code, not the lint config):
+${report}" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $ctx}}'
 exit 0
 ```
 
-## Simplified Per-Stack Variants
+## Design choices
 
-If you prefer a single-stack hook instead of the universal one above, use these minimal variants.
+- **Never block.** PostToolUse runs after the edit has happened; blocking cannot undo it. Report, and let the agent fix.
+- **Project-pinned JS tools only** (`node_modules/.bin`). `npx --yes` would download and run whatever version the registry serves, on every edit.
+- **Report only on failure.** Each linter's exit status decides whether there is anything to say; a clean run prints nothing and adds no context.
+- **Strip ANSI with perl, not sed.** BSD sed on macOS does not understand `\x1b`.
+- **Cap the output** (`head -30`) so one bad file cannot flood the context.
+- **Stay inside the project.** Files outside `$CLAUDE_PROJECT_DIR` (scratch files, `~/.claude`) are skipped.
 
-### TypeScript/JavaScript Only
+## Testing without a session
+
+Pipe a fake payload in, from the project root:
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-FILE_PATH="${CLAUDE_FILE_PATH:-}"
-TOOL_NAME="${CLAUDE_TOOL_NAME:-}"
-
-case "$TOOL_NAME" in Edit|Write|MultiEdit) ;; *) exit 0 ;; esac
-[[ -z "$FILE_PATH" || ! -f "$FILE_PATH" ]] && exit 0
-
-EXT="${FILE_PATH##*.}"
-case "$EXT" in ts|tsx|js|jsx|mjs|cjs|mts|cts) ;; *) exit 0 ;; esac
-
-strip_ansi() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g'; }
-
-# Format with Biome
-npx --yes @biomejs/biome format --write "$FILE_PATH" 2>/dev/null || true
-
-# Lint with Oxlint (fallback: Biome lint)
-if command -v oxlint &>/dev/null; then
-  VIOLATIONS=$(oxlint "$FILE_PATH" 2>&1 | strip_ansi || true)
-else
-  VIOLATIONS=$(npx --yes @biomejs/biome lint "$FILE_PATH" 2>&1 | strip_ansi || true)
-fi
-
-VIOLATIONS=$(echo "$VIOLATIONS" | sed '/^$/d' | head -30)
-if [[ -n "$VIOLATIONS" ]]; then
-  escaped=$(echo "$VIOLATIONS" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))')
-  echo "{\"hookSpecificOutput\":{\"additionalContext\":${escaped}}}"
-fi
-
-exit 0
+printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$PWD/src/bad.py" \
+  | CLAUDE_PROJECT_DIR="$PWD" .claude/scripts/hooks/post-edit-autoformat.sh | jq .
 ```
 
-### Python Only
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-FILE_PATH="${CLAUDE_FILE_PATH:-}"
-TOOL_NAME="${CLAUDE_TOOL_NAME:-}"
-
-case "$TOOL_NAME" in Edit|Write|MultiEdit) ;; *) exit 0 ;; esac
-[[ -z "$FILE_PATH" || ! -f "$FILE_PATH" ]] && exit 0
-
-EXT="${FILE_PATH##*.}"
-case "$EXT" in py|pyi) ;; *) exit 0 ;; esac
-
-strip_ansi() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g'; }
-
-# Format + auto-fix
-ruff format "$FILE_PATH" 2>/dev/null || true
-ruff check --fix "$FILE_PATH" 2>/dev/null || true
-
-# Report remaining
-VIOLATIONS=$(ruff check "$FILE_PATH" 2>&1 | strip_ansi | sed '/^$/d' | head -30 || true)
-
-if [[ -n "$VIOLATIONS" ]]; then
-  escaped=$(echo "$VIOLATIONS" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))')
-  echo "{\"hookSpecificOutput\":{\"additionalContext\":${escaped}}}"
-fi
-
-exit 0
-```
-
-### Go Only
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-FILE_PATH="${CLAUDE_FILE_PATH:-}"
-TOOL_NAME="${CLAUDE_TOOL_NAME:-}"
-
-case "$TOOL_NAME" in Edit|Write|MultiEdit) ;; *) exit 0 ;; esac
-[[ -z "$FILE_PATH" || ! -f "$FILE_PATH" ]] && exit 0
-
-EXT="${FILE_PATH##*.}"
-[[ "$EXT" != "go" ]] && exit 0
-
-strip_ansi() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g'; }
-
-gofmt -w "$FILE_PATH" 2>/dev/null || true
-command -v goimports &>/dev/null && goimports -w "$FILE_PATH" 2>/dev/null || true
-
-VIOLATIONS=""
-if command -v golangci-lint &>/dev/null; then
-  VIOLATIONS=$(golangci-lint run --no-fix "$FILE_PATH" 2>&1 | strip_ansi | sed '/^$/d' | head -30 || true)
-fi
-
-if [[ -n "$VIOLATIONS" ]]; then
-  escaped=$(echo "$VIOLATIONS" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))')
-  echo "{\"hookSpecificOutput\":{\"additionalContext\":${escaped}}}"
-fi
-
-exit 0
-```
-
-### Rust Only
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-FILE_PATH="${CLAUDE_FILE_PATH:-}"
-TOOL_NAME="${CLAUDE_TOOL_NAME:-}"
-
-case "$TOOL_NAME" in Edit|Write|MultiEdit) ;; *) exit 0 ;; esac
-[[ -z "$FILE_PATH" || ! -f "$FILE_PATH" ]] && exit 0
-
-EXT="${FILE_PATH##*.}"
-[[ "$EXT" != "rs" ]] && exit 0
-
-strip_ansi() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g'; }
-
-rustfmt "$FILE_PATH" 2>/dev/null || true
-
-VIOLATIONS=$(cargo clippy --message-format=short 2>&1 | strip_ansi | sed '/^$/d' | head -50 || true)
-
-if [[ -n "$VIOLATIONS" ]]; then
-  escaped=$(echo "$VIOLATIONS" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))')
-  echo "{\"hookSpecificOutput\":{\"additionalContext\":${escaped}}}"
-fi
-
-exit 0
-```
-
-## PreToolUse Hook: pre-edit-protect-config.sh
-
-This optional hook warns or blocks when the agent tries to modify linter/formatter config files. Prevents the agent from "fixing" lint errors by loosening rules.
-
-```bash
-#!/usr/bin/env bash
-# pre-edit-protect-config.sh — PreToolUse hook to protect linter/formatter configs
-# Install to: ~/.claude/scripts/hooks/pre-edit-protect-config.sh
-# chmod +x this file after creation
-
-set -euo pipefail
-
-FILE_PATH="${CLAUDE_FILE_PATH:-}"
-TOOL_NAME="${CLAUDE_TOOL_NAME:-}"
-
-# Only check file-editing tools
-case "$TOOL_NAME" in Edit|Write|MultiEdit) ;; *) exit 0 ;; esac
-
-[[ -z "$FILE_PATH" ]] && exit 0
-
-BASENAME="$(basename "$FILE_PATH")"
-
-# List of protected config files
-PROTECTED_CONFIGS=(
-  "biome.json"
-  "biome.jsonc"
-  ".eslintrc"
-  ".eslintrc.js"
-  ".eslintrc.cjs"
-  ".eslintrc.json"
-  ".eslintrc.yml"
-  ".eslintrc.yaml"
-  "eslint.config.js"
-  "eslint.config.mjs"
-  "eslint.config.cjs"
-  "eslint.config.ts"
-  ".prettierrc"
-  ".prettierrc.js"
-  ".prettierrc.cjs"
-  ".prettierrc.json"
-  ".prettierrc.yml"
-  ".prettierrc.yaml"
-  "prettier.config.js"
-  "prettier.config.cjs"
-  "ruff.toml"
-  ".golangci.yml"
-  ".golangci.yaml"
-  "golangci.yml"
-  "rustfmt.toml"
-  ".rustfmt.toml"
-  "clippy.toml"
-  ".clippy.toml"
-  "oxlint.json"
-  ".oxlintrc.json"
-)
-
-for config in "${PROTECTED_CONFIGS[@]}"; do
-  if [[ "$BASENAME" == "$config" ]]; then
-    cat <<JSON
-{
-  "hookSpecificOutput": {
-    "additionalContext": "WARNING: You are about to modify a linter/formatter config file ($BASENAME). Do NOT loosen rules to suppress lint errors. Fix the actual code instead. If you genuinely need to change the config, explain why to the user first."
-  }
-}
-JSON
-    # Exit 0 to allow but warn. Change to exit 1 to hard-block.
-    exit 0
-  fi
-done
-
-exit 0
-```
-
-## Hook Script Design Principles
-
-1. **Always exit 0**: The hook informs but never blocks. The agent decides what to do with the information.
-2. **Fast execution**: Formatters and linters should complete in < 2 seconds for a single file.
-3. **Strip ANSI**: Tool output often contains color codes. Strip them so JSON output is clean.
-4. **Truncate output**: Use `head -30` or `head -50` to prevent massive lint output from bloating the context.
-5. **Graceful degradation**: If a tool is not installed, skip silently. Never error out.
-6. **Idempotent**: Running the hook twice on the same file produces the same result.
-7. **Project-root aware**: Always `cd` to the project root before running tools, as many tools depend on config discovery from the working directory.
+Expect the file to be reformatted on disk, and JSON with `hookEventName: "PostToolUse"` only if findings remain.

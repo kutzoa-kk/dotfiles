@@ -15,6 +15,12 @@
         "--enable-web-dashboard",
         "false"
       ]
+    },
+    "solidcraft": {
+      "args": [
+        "mcp"
+      ],
+      "command": "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli"
     }
   }
 }

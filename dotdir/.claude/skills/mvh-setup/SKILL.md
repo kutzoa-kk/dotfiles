@@ -9,6 +9,7 @@ description: >
   (7)「ハーネスセットアップ」「プロジェクト初期設定」、
   (8) ECC プラグイン稼働環境で、プロジェクト側にコミット可能な harness（CLAUDE.md / hooks / ADR /
   pre-commit）を整備したい場合。
+disable-model-invocation: true
 ---
 
 # Minimum Viable Harness (MVH) Setup Wizard
@@ -78,8 +79,8 @@ test -f .claude/harness-scorecard.md && cat .claude/harness-scorecard.md
 | # | Component | 判定方法 | ECC 稼働時の充足 |
 |---|-----------|----------|------------------|
 | 1 | CLAUDE.md | ファイル存在 + pointer-based + 250 行以下か | なし（プロジェクト固有） |
-| 2 | PostToolUse auto-format | `.claude/settings.json` に PostToolUse hook があるか | `stop:format-typecheck` / `quality-gate` が完全代替（✳️） |
-| 3 | Linter config protection | `.claude/scripts/hooks/lint-config-guard.sh` があるか | `pre:config-protection` が完全代替（✳️・**二重導入注意**） |
+| 2 | PostToolUse auto-format | `.claude/settings.json` に PostToolUse hook があるか | TS/JS だけのプロジェクトなら `stop:format-typecheck` が完全代替（✳️）。Python・Go・Rust は確認のみで直さないため部分代替（⬜ のまま） |
+| 3 | Linter config protection | `.claude/scripts/hooks/lint-config-guard.{py,sh}` があるか | 単体の lint 設定（ESLint・Prettier・Biome・ruff.toml 等）だけなら `pre:config-protection` が完全代替（✳️）。`pyproject.toml` の `[tool.*]`・`tsconfig` の厳しさ・mypy・golangci・clippy・git フック管理があれば部分代替（⬜ のまま） |
 | 4 | ADR directory | `docs/adr/` 等が存在し最初の ADR があるか | なし（プロジェクト固有） |
 | 5 | Repo hygiene | audit 記録があるか（`grep -qi hygiene .claude/harness-scorecard.md`） | なし |
 | 6 | Stop Hook (test gate) | `.claude/settings.json` に Stop hook があるか | `verification-loop` は部分代替（⬜ のまま） |
@@ -139,15 +140,17 @@ Which items would you like to set up? (e.g., "1-4" for all Week 1, or "2,3,6")
 
 **AGENTS.md 層化（オプション）**: Claude Code 以外のエージェント（Codex 等）も使うプロジェクトでは、エージェント共通ルールを `AGENTS.md` に置き、CLAUDE.md には Claude 固有の内容とポインタのみを残す層化を提案する。既に AGENTS.md がある場合は重複記述がないか確認する。層化はスコア外のオプションで、Item 1 の ✅/⬜ は CLAUDE.md のみで判定する。
 
+**場所を限った規則（オプション）**: 特定の種類のファイルにだけ効く決まり（テストの書き方、マイグレーションの手順など）は、CLAUDE.md から `.claude/rules/<名前>.md` に移し、先頭の `paths:` に対象のファイルの glob を書く。一致するファイルを扱うときだけ読み込まれるので、常時読み込む量が減る。既存の CLAUDE.md や規則に古いモデル向けの書き方（強い命令語の連発、手順の細かい台本）が残っていないかは `/doctor prompt-audit` で点検できる。
+
 #### Item 2: PostToolUse Auto-Format
 
-**既存スキルに委譲する。** ECC 稼働時はスキップ可（`quality-gate` / `stop:format-typecheck` が既にグローバルで動作）。**チームでフォーマット強制を共有したい場合のみ**プロジェクト版を導入する。
+**既存スキルに委譲する。** ECC 稼働時、TS/JS は `stop:format-typecheck` が終了時に整形と型検査をするので不要。Python・Go・Rust は ECC が確認するだけで直さないため、これらを含むプロジェクトと、ECC を使わない仲間と共有するリポジトリではプロジェクト版を導入する。
 
 ユーザーに伝える: "Run `/auto-format-hook` to detect your stack and set up auto-formatting hooks."
 
 #### Item 3: Linter Config Protection
 
-**既存スキルに委譲する。** ECC 稼働時は `pre:config-protection` が既に同じ保護を提供しているため、プロジェクト導入すると**二重ガード**になる。原則スキップし「✳️ グローバル充足」とする。チーム共有が要件の場合のみ導入する。
+**既存スキルに委譲する。** ECC 稼働時、`pre:config-protection` は単体の lint 設定ファイル（ESLint・Prettier・Biome・ruff.toml 等）を守る。`pyproject.toml` の `[tool.ruff]`・`[tool.mypy]`、`tsconfig` の厳しさ、mypy・golangci・clippy の設定、git フック管理は守らないので、それらを持つプロジェクトでは導入する（ECC と重なる項目は雛形から外す）。チーム共有が要件なら重なる項目も残す。
 
 ユーザーに伝える: "Run `/lint-config-guard` to protect linter configs from agent tampering."
 
@@ -282,10 +285,10 @@ Stack に応じてコマンドを調整する。既に `lefthook.yml` や `.husk
 
 これらは高度な項目。ユーザーが選択した場合はガイダンスを提供するが、自動生成はしない:
 
-- **Item 9: Custom lint rules** -- プロジェクト固有のルールを作成するガイダンスを提供。`/custom-lint-rules` スキルがあれば委譲。ESLint custom rules, Ruff custom rules, clippy lints 等
-- **Item 10: Periodic audit schedule** -- `.claude/harness-scorecard.md` に次回監査日を記録し、CLAUDE.md に定期監査のリマインダーを追加。自動化手段として Claude Code 本体の `/skill-doctor`（スキル・プラグイン診断。提供されていない環境では `ecc:skill-health` で代替）、ECC 環境では `config-gc`（`~/.claude` の定期掃除）も案内する
-- **Item 11: Safety gates** -- 破壊的コマンドの防止。**第一候補は `settings.json` の `permissions.deny` ルール**（宣言的でメンテが楽）。パターンでは表せない判定が必要な場合のみ PreToolUse hook を書く。ECC 環境では `safety-guard` 等が既に同役割を担っていないか確認し、重複するなら「✳️ グローバル充足」とする
-- **Item 12: ECC 運用への接続（ECC 環境のみ）** -- セットアップ完了後の継続運用を ECC 側へ引き継ぐ。`/ecc:harness-audit`（42 チェックの決定論採点。本スキルのスコアカードより計測が厳密）を定期実行に据え、コンテキスト予算の監査（ECC context-budget スキル）も案内する
+- **Item 9: Custom lint rules** -- プロジェクト固有のルールを作成するガイダンスを提供。`/custom-lint-rules` スキルがあれば委譲。ESLint の仮の plugin（flat config）、ast-grep、pylint checker、clippy lints 等（Ruff は独自ルールを読み込めない）
+- **Item 10: Periodic audit schedule** -- `.claude/harness-scorecard.md` に次回監査日を記録し、CLAUDE.md に定期監査のリマインダーを追加。自動化手段として Claude Code 本体の `/skill-doctor`（スキル・プラグイン診断。提供されていない環境では `ecc:skill-health` で代替）と `/doctor prompt-audit`（CLAUDE.md・規則・スキルに残った古いモデル向けの書き方の点検）、ECC 環境では `config-gc`（`~/.claude` の定期掃除）も案内する
+- **Item 11: Safety gates** -- 破壊的コマンドの防止。**第一候補は `settings.json` の `permissions.deny` ルール**（宣言的でメンテが楽）。パターンでは表せない判定が必要な場合のみ PreToolUse hook を書く。ECC 環境では `safety-guard` 等が既に同役割を担っていないか確認し、重複するなら「✳️ グローバル充足」とする。自動の許可モード（auto mode）を使うチームには `/auto-mode-setup` で許可の方針を決めることも案内する
+- **Item 12: ECC 運用への接続（ECC 環境のみ）** -- セットアップ完了後の継続運用を ECC 側へ引き継ぐ。`/ecc:harness-audit`（固定の採点基準による決定論採点。本スキルのスコアカードより計測が厳密）を定期実行に据え、コンテキスト予算の監査（ECC context-budget スキル）も案内する
 
 ### Step 4: Generate Harness Scorecard
 

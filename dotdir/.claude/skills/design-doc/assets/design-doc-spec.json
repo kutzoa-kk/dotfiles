@@ -1,0 +1,23 @@
+{
+  "type": "system-development",
+  "title": "（題名）の設計",
+  "subtitle": "（何を作り、何が良くなるかを1行で）",
+  "eyebrow": "設計書",
+  "lang": "ja",
+  "author": "（作成者）",
+  "status": { "label": "下書き", "pip": "info" },
+  "sections": [
+    { "id": "overview",     "toc": "全体像",         "heading": "ひと目で分かる全体像" },
+    { "id": "background",   "toc": "背景と課題",     "heading": "背景と課題" },
+    { "id": "scope",        "toc": "目的と範囲",     "heading": "目的と範囲（やること・やらないこと）" },
+    { "id": "current",      "toc": "現状",           "heading": "現状の構成" },
+    { "id": "architecture", "toc": "設計の全体",     "heading": "設計の全体" },
+    { "id": "flow",         "toc": "処理の流れ",     "heading": "処理の流れ" },
+    { "id": "data",         "toc": "データ",         "heading": "データの構造と流れ" },
+    { "id": "states",       "toc": "状態",           "heading": "状態の移り変わり" },
+    { "id": "alternatives", "toc": "検討した案",     "heading": "検討した案と選んだ理由" },
+    { "id": "operations",   "toc": "運用と移行",     "heading": "運用と移行" },
+    { "id": "risks",        "toc": "リスク",         "heading": "リスクと未決事項" },
+    { "id": "glossary",     "toc": "用語",           "heading": "用語" }
+  ]
+}

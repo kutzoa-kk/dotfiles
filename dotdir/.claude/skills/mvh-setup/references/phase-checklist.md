@@ -30,7 +30,7 @@ test -f CLAUDE.md && [ "$(wc -l < CLAUDE.md)" -le 250 ]
 
 **委譲先**: `/auto-format-hook`
 
-**ECC 稼働時**: `quality-gate` / `stop:format-typecheck` が同役割を担う。原則 ✳️ グローバル充足（チーム共有が要件の場合のみプロジェクト版を導入）
+**ECC 稼働時**: TS/JS だけのプロジェクトは `stop:format-typecheck` が整形と型検査を担うので ✳️ グローバル充足。Python・Go・Rust は ECC が確認するだけで直さない（`quality-gate` は `ECC_QUALITY_GATE_FIX=true` のときだけ直す）ため ⬜ のまま。チーム共有が要件の場合もプロジェクト版を導入する
 
 **受け入れ基準**:
 - [ ] `.claude/settings.json` に `PostToolUse` エントリが存在する
@@ -57,7 +57,7 @@ test -x ~/.claude/scripts/hooks/post-edit-autoformat.sh 2>/dev/null
 
 **委譲先**: `/lint-config-guard`
 
-**ECC 稼働時**: `pre:config-protection` が同役割を担う。プロジェクト導入は二重ガードになるため原則 ✳️ グローバル充足とする
+**ECC 稼働時**: `pre:config-protection` は単体の lint 設定ファイルだけを守る。`pyproject.toml` の `[tool.ruff]`・`[tool.mypy]`、`tsconfig` の厳しさ、mypy・golangci・clippy の設定、git フック管理を持つプロジェクトでは部分代替なので ⬜ のままにし、lint-config-guard で隙間を埋める（ECC と重なる項目は雛形から外す）
 
 **受け入れ基準**:
 - [ ] `.claude/settings.json` に `PreToolUse` エントリが存在する
@@ -72,6 +72,7 @@ test -x ~/.claude/scripts/hooks/post-edit-autoformat.sh 2>/dev/null
 grep -q "PreToolUse" .claude/settings.json 2>/dev/null
 
 # guard スクリプトが存在するか
+test -f .claude/scripts/hooks/lint-config-guard.py 2>/dev/null || \
 test -x .claude/scripts/hooks/lint-config-guard.sh 2>/dev/null
 ```
 
@@ -201,8 +202,8 @@ test -f lefthook.yml || test -d .husky
 - [ ] ルールが CI で強制されている
 
 **ガイダンス**:
-- TypeScript: ESLint custom rules (`eslint-plugin-local` パターン)
-- Python: Ruff custom rules or flake8 plugins
+- TypeScript: ESLint の独自ルールを eslint.config.js の仮の plugin として登録（flat config）
+- Python: ast-grep または pylint checker（Ruff は独自ルールを読み込めない）
 - Go: `go vet` analyzers
 - Rust: clippy custom lints
 

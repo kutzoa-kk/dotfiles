@@ -90,13 +90,13 @@ ADR（Architecture Decision Records）は以下の構造を持つ場合に low r
 
 ファイルが stale である可能性を示す信号：
 
-| Signal | Command | Weight |
-|--------|---------|--------|
-| Last git commit >90 days | `git log -1 --format="%ci" -- <file>` | High |
-| Contains "currently" / "right now" | `grep -c "currently\|right now"` | Medium |
-| Contains hardcoded version numbers | `grep -cP "v\d+\.\d+"` | Medium |
-| Contains dates >6 months old | `grep -cP "20\d{2}[-/](0[1-9]\|1[0-2])"` | Low-Medium |
-| References deleted files/dirs | Check link targets existence | High |
+| Signal | How to see it | Weight |
+|--------|---------------|--------|
+| Last git commit >90 days | `scan_rot.py` → `stale_files` | High |
+| "Current state" wording (currently, as of, 現在は, 今は, 現時点 …) | `scan_rot.py` → `current_state` | Medium |
+| Hard-coded version numbers or counts ("v1.2", "42 checks") | Read the flagged file | Medium |
+| Dates more than 6 months old in the text | Read the flagged file | Low-Medium |
+| Links to deleted files or directories | `scan_rot.py` → `broken_links` (and `--code-paths`) | High |
 | Describes behavior that contradicts tests | Cross-reference with test files | Critical |
 
 ### Freshness Signals
@@ -115,25 +115,10 @@ ADR（Architecture Decision Records）は以下の構造を持つ場合に low r
 
 コードとドキュメントの一致を検証する手法：
 
-```bash
-# 1. README のコマンド例が実際に動くか
-grep -oP '`([a-z]+ [^`]+)`' README.md | while read cmd; do
-  echo "Testing: $cmd"
-done
-
-# 2. ドキュメントが参照するファイルパスが存在するか
-grep -oP '`([a-zA-Z_./-]+\.[a-z]+)`' docs/*.md | while read path; do
-  [ ! -e "$path" ] && echo "Missing: $path"
-done
-
-# 3. パッケージ名・バージョンがマニフェストと一致するか
-# (package.json, go.mod, Cargo.toml 等との突合)
-
-# 4. 環境変数名がコードと一致するか
-grep -oP '\$\{?\w+\}?' docs/*.md | sort -u > doc_vars.txt
-grep -roP 'process\.env\.(\w+)\|os\.environ\[.(\w+).\]' src/ | sort -u > code_vars.txt
-diff doc_vars.txt code_vars.txt
-```
+1. **Commands in README and CLAUDE.md**: copy each command block and run it (or `--help` it) in a scratch shell; a command that no longer exists is a critical finding.
+2. **Paths in prose**: `python3 scripts/scan_rot.py --code-paths` lists backticked repo paths that do not exist. Docs that describe other projects (templates, examples) produce noise here; review by hand.
+3. **Package names and versions**: compare against the manifest (`pyproject.toml`, `package.json`, `go.mod`, `Cargo.toml`), not against memory.
+4. **Environment variables**: list the names the docs mention, then search the code for each (`rg -n 'NAME'`); a documented variable the code never reads is stale.
 
 ## Remediation Decision Tree
 

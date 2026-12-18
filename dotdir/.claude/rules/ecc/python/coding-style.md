@@ -33,9 +33,9 @@ class Point(NamedTuple):
 
 ## Formatting
 
-- **black** for code formatting
-- **isort** for import sorting
-- **ruff** for linting
+- **ruff format** for code formatting
+- **ruff check** for linting, with the `I` rules for import sorting (in place of isort)
+- Keep black or isort only where a project already pins them; do not run both formatters on the same files
 
 ## Reference
 

@@ -22,13 +22,13 @@ ls ~/.claude/plugins/cache/ecc/ecc/ 2>/dev/null
 
 | mvh 項目 | ECC 側の対応物 | 判定 |
 |----------|----------------|------|
-| 2. PostToolUse auto-format | `stop:format-typecheck` hook（応答終端で format + typecheck）、`/quality-gate` | ✳️ グローバル充足。チーム共有が要件なら `/auto-format-hook` でプロジェクト版を導入 |
-| 3. Linter config protection | `pre:config-protection` hook（linter/formatter 設定の改変をブロック） | ✳️ グローバル充足。**二重導入注意**（同上） |
+| 2. PostToolUse auto-format | `stop:format-typecheck` hook（応答終端で format + typecheck）、`/quality-gate` | TS/JS だけなら ✳️ グローバル充足。Python・Go・Rust は `quality-gate` が確認のみ（`ECC_QUALITY_GATE_FIX=true` で修正）なので部分充足。これらを含むか、チーム共有が要件なら `/auto-format-hook` でプロジェクト版を導入 |
+| 3. Linter config protection | `pre:config-protection` hook（linter/formatter 設定の改変をブロック） | 単体の lint 設定ファイルだけなら ✳️ グローバル充足。`pyproject.toml` の `[tool.*]`・`tsconfig` の厳しさ・型検査や Go・Rust・git フック管理の設定は対象外なので部分充足。`/lint-config-guard` で隙間だけ埋める（ECC と重なる項目は雛形から外す） |
 | 6. Stop Hook (test gate) | `verification-loop` スキル（Build→Type→Lint→Test の手順型検証） | **部分**充足のみ。ECC 版は手順であり強制力がない。完了を機械的にブロックしたいならプロジェクト Stop hook を導入する価値あり |
 | 7. Session startup routine | `session:start` hook（前回コンテキスト復元等） | 部分充足。プロジェクト固有の起動チェック（build 確認等）は別途必要 |
 | 10. Periodic audit | `config-gc` スキル（`~/.claude` の定期掃除） | 対象が違う（ECC=個人環境、mvh=プロジェクト）。両方に意味がある |
 | 11. Safety gates | `safety-guard` スキル、GateGuard、（環境によっては自作 deny-check 等） | ✳️ グローバル充足になりやすい。まず既存の PreToolUse hook / permissions.deny を確認 |
-| 全体のスコアカード | `/ecc:harness-audit`（rubric 固定・42 チェックの決定論採点） | 役割分担：mvh=導入ウィザード、harness-audit=採点器 |
+| 全体のスコアカード | `/ecc:harness-audit`（rubric 固定の決定論採点） | 役割分担：mvh=導入ウィザード、harness-audit=採点器 |
 
 対応物がない項目（1 CLAUDE.md、4 ADR、5 hygiene audit、8 Lefthook、9 custom lint rules）は ECC の有無に関係なく通常判定。
 
@@ -61,7 +61,7 @@ export ECC_DISABLED_HOOKS="pre:bash:gateguard-fact-force,pre:edit-write:gateguar
 
 mvh-setup は「静的な導入」で終わる。継続運用は ECC 側の機能に接続する:
 
-- `/ecc:harness-audit` -- 定期採点。スコアカードより厳密な 42 チェック
+- `/ecc:harness-audit` -- 定期採点。スコアカードより厳密な固定の採点基準
 - ECC `context-budget` スキル -- CLAUDE.md・rules・スキルのコンテキスト消費の監査
 - `/ecc:hookify`（引数なし）-- 会話履歴から「hook で予防すべき挙動」を発見して hook 化
 - ECC `config-gc` スキル -- `~/.claude` 側の定期掃除

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // understand-mode ローカルサーバー
-// 使い方: node server.js --dir <作業フォルダ> --session <メインのセッションID> --cwd <プロジェクトのパス> [--port 0] [--no-open]
+// 使い方: node server.js --dir <作業フォルダ> --session <メインのセッションID> --cwd <プロジェクトのパス> [--doc <設計書の.html>] [--port 0] [--no-open]
 // 依存パッケージなし（Node 18+ の標準モジュールのみ）
 
 'use strict';
@@ -53,6 +53,27 @@ const AUTO_RUN = MAIN_MODE === 'bypassPermissions';
 const codexProvider = PROVIDER === 'codex'
   ? new CodexProvider({ mainSessionId, cwd: PROJECT_CWD, timeoutSec: TIMEOUT_SEC })
   : null;
+
+// ---------- 設計書の HTML を開くとき（--doc。自分用に追加。UPSTREAM.md を参照） ----------
+// 設計書は外部のスクリプトを読み込むので、合言葉を持たせない。外枠のページ（public/doc.html）が
+// sandbox の iframe に入れて表示し、選んだ文だけを postMessage で受け取る。
+// 設計書のフォルダのファイルは、読むことしかできない別の合言葉をパスに入れて配る。
+const DOC = args.doc ? loadDoc(String(args.doc)) : null;
+if (DOC && PROVIDER === 'codex') throw new Error('--doc は Claude だけで使えます（Codex の付箋はファイルを読めないため）');
+const READ_TOKEN = crypto.randomBytes(16).toString('hex');
+// 設計書の外部スクリプトにも読めるので、文書と画像だけにする（設定や鍵が入りやすい .js・.json・ドットファイルは配らない）
+const DOC_MIME = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+};
+
+function loadDoc(given) {
+  const file = fs.realpathSync(path.resolve(given));
+  if (!/\.html?$/i.test(file) || !fs.statSync(file).isFile()) throw new Error(`--doc には .html のファイルを指定してください: ${given}`);
+  const md = file.replace(/\.html?$/i, '.md');
+  return { file, dir: path.dirname(file), name: path.basename(file), md: fs.existsSync(md) ? md : null };
+}
 
 function runAssistant(options) {
   return codexProvider
@@ -160,6 +181,14 @@ const SYSTEM_APPEND = [
   '本筋の記述に誤りや見直すべき点を見つけたら、最後に一文で「本筋への影響：…」と書いてください。',
 ].join('\n');
 
+// 設計書を開いたときは、あとから別の会話で開いても答えられるように、設計書と正本の場所を伝える
+const ASK_SYSTEM = DOC ? [
+  SYSTEM_APPEND,
+  `本筋は設計書の HTML です：${DOC.file}`,
+  DOC.md ? `エージェント用の正本（Markdown）：${DOC.md}` : 'エージェント用の Markdown はありません。',
+  '【対象】は、ユーザーが設計書の画面で選んだ文です。前後の文脈や根拠が要るときは、正本の Markdown（なければ HTML）を Read で読み、必要なら関係するコードも読んでから答えてください。',
+].join('\n') : SYSTEM_APPEND;
+
 const target = (anchor) => `\n\n【対象】\n${anchor}`;
 const ACTION_PROMPTS = {
   question: (anchor, q) => `本筋のこの部分について質問です。${target(anchor)}\n\n【質問】\n${q || 'これはどういう意味ですか？'}`,
@@ -250,8 +279,9 @@ function runClaude({ prompt, resume, fork, allowedTools, disallowedTools, append
 // ---------- HTTP ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
+// 合言葉はページの URL に載っているので、読み込んだ先（設計書の枠など）へ参照元として渡さない
 function send(res, status, body, type = 'application/json; charset=utf-8') {
-  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
@@ -287,15 +317,58 @@ function sanitizeConfusions(x) {
 
 // 同じマシンの別のページ・別のプロセスからの操作を断る。
 // ブラウザは合言葉を知らないオリジンから独自ヘッダを付けられないので、ここで止まる。
-function denyReason(req, url) {
+function hostOk(req) {
   const host = (req.headers.host || '').trim();
-  if (host !== `127.0.0.1:${PORT}` && host !== `localhost:${PORT}`) return 'ホスト名が違います';
+  return host === `127.0.0.1:${PORT}` || host === `localhost:${PORT}`;
+}
+
+// 長さが違っても時間差が出ないように、長さを先に見てから定数時間で比べる
+function sameToken(given, expected) {
+  const g = String(given || '');
+  return g.length === expected.length && crypto.timingSafeEqual(Buffer.from(g), Buffer.from(expected));
+}
+
+function denyReason(req, url) {
+  if (!hostOk(req)) return 'ホスト名が違います';
   const origin = req.headers.origin;
   if (origin && origin !== `http://127.0.0.1:${PORT}` && origin !== `http://localhost:${PORT}`) return '別のページからは操作できません';
-  const given = req.headers['x-understand-token'] || url.searchParams.get('t') || '';
-  // 長さが違っても時間差が出ないように、長さを先に見てから定数時間で比べる
-  if (given.length !== TOKEN.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(TOKEN))) return '合言葉が違います';
+  if (!sameToken(req.headers['x-understand-token'] || url.searchParams.get('t'), TOKEN)) return '合言葉が違います';
   return null;
+}
+
+// 設計書のフォルダのファイルを配る。/files/<読み取り用の合言葉>/<フォルダからの相対パス>
+// フォルダの外（..・シンボリックリンク・名前が前方一致する隣のフォルダ）は、実体のパスで比べて断る。
+// どこで開かれても sandbox になるよう CSP を付ける（別のタブで直接開かれても合言葉の場所と分かれる）。
+function serveDocFile(res, rest) {
+  const notFound = () => send(res, 404, 'not found', 'text/plain');
+  const slash = rest.indexOf('/');
+  if (slash < 0 || !sameToken(rest.slice(0, slash), READ_TOKEN)) return notFound();
+  let rel;
+  try { rel = decodeURIComponent(rest.slice(slash + 1)); } catch (_) { return notFound(); }
+  const type = DOC_MIME[path.extname(rel).toLowerCase()];
+  if (!rel || rel.includes('\0') || !type) return notFound();
+  // 「..」と、. で始まる名前（.env・.git など）はどの段でも断る
+  if (rel.split(/[\\/]/).some((seg) => seg.startsWith('.'))) return notFound();
+  let real;
+  try { real = fs.realpathSync(path.resolve(DOC.dir, rel)); } catch (_) { return notFound(); }
+  if (!real.startsWith(DOC.dir + path.sep) || !fs.statSync(real).isFile()) return notFound();
+  let body = fs.readFileSync(real);
+  if (real === DOC.file) body = injectBridge(body.toString('utf8'));
+  res.writeHead(200, {
+    'Content-Type': type,
+    'Cache-Control': 'no-store',
+    'Content-Security-Policy': 'sandbox allow-scripts',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  return res.end(body);
+}
+
+// 選んだ文を外枠へ送る小さなスクリプトを、設計書の先頭に差し込む（ディスク上のファイルは変えない）。
+// 設計書のスクリプトより先に動かすため <head> の直後に置く。
+function injectBridge(html) {
+  const tag = '<script src="/doc-bridge.js"></script>';
+  const head = html.match(/<head\b[^>]*>/i);
+  return head ? html.replace(head[0], head[0] + tag) : tag + html;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -310,7 +383,8 @@ const server = http.createServer(async (req, res) => {
       const markdown = fs.existsSync(mdPath) ? fs.readFileSync(mdPath, 'utf8') : '# 本筋がありません\n\nmain.md が見つかりませんでした。';
       let title = '';
       try { title = fs.readFileSync(path.join(WORK_DIR, 'title.txt'), 'utf8').trim(); } catch (_) {}
-      return send(res, 200, { markdown, title, hasSession: !!mainSessionId, project: path.basename(PROJECT_CWD), autoRun: AUTO_RUN });
+      const doc = DOC ? { src: `/files/${READ_TOKEN}/${encodeURIComponent(DOC.name)}`, name: DOC.name, hasMd: !!DOC.md } : null;
+      return send(res, 200, { markdown, title, hasSession: !!mainSessionId, project: path.basename(PROJECT_CWD), autoRun: AUTO_RUN, doc });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/ask') {
@@ -323,7 +397,7 @@ const server = http.createServer(async (req, res) => {
         resume: b.sessionId || mainSessionId,
         // 付箋の最初の質問は親（本筋 or 親の付箋）から分岐する。続きの質問はその付箋のセッションに積む
         fork: !b.continueSession,
-        appendSystem: SYSTEM_APPEND,
+        appendSystem: ASK_SYSTEM,
         disallowedTools: ASK_DISALLOWED,
       });
       return send(res, 200, result);
@@ -384,8 +458,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // 静的ファイル
-    let p = url.pathname === '/' ? '/index.html' : url.pathname;
+    if (url.pathname.startsWith('/files/')) {
+      if (!DOC || !hostOk(req)) return send(res, 404, 'not found', 'text/plain');
+      return serveDocFile(res, url.pathname.slice('/files/'.length));
+    }
+
+    // 静的ファイル。設計書を開くときは、入口を外枠のページにする
+    let p = url.pathname === '/' ? (DOC ? '/doc.html' : '/index.html') : url.pathname;
     const filePath = path.normalize(path.join(PUBLIC_DIR, p));
     if (!filePath.startsWith(PUBLIC_DIR) || !fs.existsSync(filePath)) return send(res, 404, 'not found', 'text/plain');
     return send(res, 200, fs.readFileSync(filePath), MIME[path.extname(filePath)] || 'application/octet-stream');

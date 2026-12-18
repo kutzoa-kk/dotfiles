@@ -30,7 +30,7 @@ Determine the following from the user or project structure:
 - **Training script**: Path to the main training script (e.g., `src/models/train.py`)
 - **Subject column**: Name of the subject ID column (default: `subject_id`)
 
-If the project was initialized with `sdd-ml-init`, these paths follow the standard structure.
+If the project was set up with `sdd-ml-experiment` (Part A, formerly `sdd-ml-init`), these paths follow the standard structure.
 
 ## Step 2: Run Pre-Train Guard
 
@@ -65,7 +65,7 @@ Common fixes:
 - **Split Policy**: Update splitter in code or update `05_SPLIT_POLICY.md` (record deviation)
 - **Preprocessing**: Wrap preprocessors in `sklearn.pipeline.Pipeline`
 - **Validation Artifact**: Run `python src/schema/data_validation.py` to generate report
-- **Feature Schema**: Run `sdd-ml-init` or manually create `feature_availability.yaml`
+- **Feature Schema**: Run `sdd-ml-experiment` (Part A) or manually create `feature_availability.yaml`
 
 After fixing, re-run the guard to confirm all checks pass.
 

@@ -105,6 +105,8 @@ dotdir/.codex/config.toml
 !/dotdir/.claude/skills/html-report-generator/**
 !/dotdir/.claude/skills/note-article-writer/
 !/dotdir/.claude/skills/note-article-writer/**
+!/dotdir/.claude/skills/design-doc/
+!/dotdir/.claude/skills/design-doc/**
 # 外部スキルの無改変の写し（取得元と版は .bin/skills-upstream.json。更新は make skills-check / skills-sync）
 !/dotdir/.claude/skills/storytelling-with-data/
 !/dotdir/.claude/skills/storytelling-with-data/**
@@ -130,6 +132,16 @@ dotdir/.codex/config.toml
 !/dotdir/.claude/skills/inventree/**
 !/dotdir/.claude/skills/document-manager/
 !/dotdir/.claude/skills/document-manager/**
+# mattpocock/skills からの写し（取得元は .bin/skills-upstream.json、手直しは各フォルダの UPSTREAM.md）
+!/dotdir/.claude/skills/grill-with-docs/
+!/dotdir/.claude/skills/grill-with-docs/**
+!/dotdir/.claude/skills/grilling/
+!/dotdir/.claude/skills/grilling/**
+!/dotdir/.claude/skills/domain-modeling/
+!/dotdir/.claude/skills/domain-modeling/**
+# anthropics/claude-plugins-community の html-plan を日本語化した写し（UPSTREAM.md）
+!/dotdir/.claude/skills/html-plan/
+!/dotdir/.claude/skills/html-plan/**
 
 ## dotdir/.codex — 共通指示・README・選択したスキルを追跡（config.toml は機械固有の稼働設定）
 !/dotdir/.codex/

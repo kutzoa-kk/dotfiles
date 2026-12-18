@@ -2,20 +2,12 @@
 
 ## Model Selection Strategy
 
-**Haiku** (90% of Sonnet capability, 3x cost savings):
-- Lightweight agents with frequent invocation
-- Pair programming and code generation
-- Worker agents in multi-agent systems
+Pick the tier by the work, and check `/model` for the current lineup and prices rather than relying on remembered ratios:
 
-**Sonnet** (Best coding model):
-- Main development work
-- Orchestrating multi-agent workflows
-- Complex coding tasks
-
-**Opus** (Deepest reasoning):
-- Complex architectural decisions
-- Maximum reasoning requirements
-- Research and analysis tasks
+- **Haiku**: high-volume, simple, or read-only sub-tasks (lookups, extraction, classification)
+- **Sonnet**: everyday coding and reading-heavy subagents
+- **Opus**: the main session, planning, and hard reasoning
+- Before adding a cheaper model to a pipeline, try the main model at a lower effort level first
 
 ## Context Window Management
 

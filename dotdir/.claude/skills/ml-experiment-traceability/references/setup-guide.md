@@ -20,6 +20,7 @@ uv run dvc --version
 Notes:
 - If the venv has no `python -m pip` (uv-managed), install with `uv add` / `uv pip install <pkg> --python .venv/bin/python`.
 - `pandera>=0.20` is required for the `pandera.polars` API.
+- Polars 2 (Python 3.11+) removed several 1.x APIs and no longer guarantees row order after joins and `group_by`. Pandera does not state Polars 2 support, so after resolving the versions run the verification gate (step 7) once before trusting them, and sort by key columns after joins in pipeline code.
 
 ## 2. Series package skeleton
 Create (contents in templates.md):

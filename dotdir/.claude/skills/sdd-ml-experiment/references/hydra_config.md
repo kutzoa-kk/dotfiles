@@ -15,7 +15,7 @@ seed: 42
 run_name: ${model.name}_${features.name}_${split.name}_seed${seed}
 
 mlflow:
-  tracking_uri: mlruns
+  tracking_uri: sqlite:///${hydra:runtime.cwd}/mlflow.db   # MLflow's local default backend; absolute so hydra.job.chdir cannot move it (./mlruns file store is maintenance-only)
   experiment_name: ${project_name}_${experiment_name}
 
 data:
