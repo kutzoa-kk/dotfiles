@@ -41,12 +41,42 @@ esac
 [ -s "$text" ] || usage "--text のファイルが無いか、空です: $text"
 [ -z "$user" ] || [ -s "$user" ] || usage "--user のファイルが無いか、空です: $user"
 [ "$kind" = doc ] || [ -n "$user" ] || usage "chat では --user（直前の本人の発言）が要ります"
+case "$model" in
+  "Gemini Neon ("*")") ;;
+  *) usage "--model は Gemini Neon だけです: $model" ;;
+esac
+
+# This script runs without a permission prompt and sends text to Google, so only files written
+# for the check may go: the session scratchpads, the report folder, and files in a git work tree
+# that .gitignore does not exclude. NEON_CHECK_EXTRA_DIRS (colon-separated) is for the tests.
+realpath_of() { python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+allowed_file() {
+  local real dir extra
+  real=$(realpath_of "$1") || return 1
+  case "$real" in
+    "/private/tmp/claude-$(id -u)/"* | "$(realpath_of "$HOME")/claude-reports/"*) return 0 ;;
+  esac
+  while IFS= read -r extra; do
+    [ -n "$extra" ] || continue
+    case "$real" in "$(realpath_of "$extra")/"*) return 0 ;; esac
+  done < <(printf '%s\n' "${NEON_CHECK_EXTRA_DIRS:-}" | tr ':' '\n')
+  dir=$(dirname "$real")
+  git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1 || return 1
+  ! git -C "$dir" check-ignore -q "$real"
+}
+allowed_file "$text" || usage "このファイルは外部に送れません（作業用のフォルダ・~/claude-reports・git で管理するファイルだけ）: $text"
+[ -z "$user" ] || allowed_file "$user" || usage "このファイルは外部に送れません: $user"
 
 case "$text" in
   *.html | *.htm) body=$(python3 -I "$here/html-text.py" "$text") || usage "HTML から本文を取り出せません: $text" ;;
   *) body=$(cat "$text") ;;
 esac
 [ -n "$body" ] || usage "本文が空です: $text"
+
+SECRET_RE='-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}'
+if printf '%s\n' "$body" | grep -Eq -- "$SECRET_RE" || { [ -n "$user" ] && grep -Eq -- "$SECRET_RE" "$user"; }; then
+  usage "鍵やトークンに見える文字列があるので送りません。取り除いてから点検してください"
+fi
 
 prompt="$(cat "$refs/prompt-$kind.md")
 

@@ -37,7 +37,7 @@ check() { # call right after a condition: check <test> <what>
   if [ "$s" -eq 0 ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAIL $1: $2" >&2; fi
 }
 fresh() { # new fake-output and log dirs for one test
-  export FAKE_OUT="$T/out.$1" NEON_CHECK_LOG_DIR="$T/log.$1" FAKE_MODE=ok
+  export FAKE_OUT="$T/out.$1" NEON_CHECK_LOG_DIR="$T/log.$1" FAKE_MODE=ok NEON_CHECK_EXTRA_DIRS="$T"
   unset NEON_CHECK_TIMEOUT
   mkdir -p "$FAKE_OUT"
 }
@@ -129,8 +129,52 @@ test_runs_in_empty_dir() {
   [ "$(wc -l < "$FAKE_OUT/cwd.txt" 2>/dev/null | tr -d ' ')" = 1 ]; check runs_in_empty_dir "dir is empty"
 }
 
+test_rejects_outside_allowed_dirs() {
+  fresh outside; local U; U=$(mktemp -d); write user.txt "問い"
+  printf '%s\n' "秘密かもしれない文" > "$U/secret.txt"
+  run --kind chat --text "$U/secret.txt" --user "$T/user.txt"; [ "$rc" -eq 2 ]; check outside_allowed "text outside"
+  run --kind chat --text "$T/user.txt" --user "$U/secret.txt"; [ "$rc" -eq 2 ]; check outside_allowed "user outside"
+  ln -s "$U/secret.txt" "$T/link.txt"
+  run --kind chat --text "$T/link.txt" --user "$T/user.txt";   [ "$rc" -eq 2 ]; check outside_allowed "symlink out"
+  [ ! -e "$FAKE_OUT/prompt.txt" ]; check outside_allowed "agy never called"
+  rm -rf "$U"
+}
+
+test_git_files() {
+  fresh git; local U; U=$(mktemp -d); write user.txt "問い"
+  git -C "$U" init -q && printf '.env\n' > "$U/.gitignore"
+  printf '%s\n' "KEY=abc" > "$U/.env"; printf '%s\n' "設計の本文" > "$U/design.md"
+  unset NEON_CHECK_EXTRA_DIRS
+  run --kind doc --text "$U/.env";      [ "$rc" -eq 2 ]; check git_files "ignored file refused"
+  run --kind doc --text "$U/design.md"; [ "$rc" -eq 0 ]; check git_files "untracked, not ignored file allowed"
+  rm -rf "$U"
+}
+
+test_rejects_secrets() {
+  fresh secrets; write user.txt "問い"
+  # Fake secrets are assembled at run time so this file holds no secret-shaped literal
+  # (the repository's pre-commit hook would refuse it).
+  local dashes="-----" akia="AK""IA" ghp="gh""p_"
+  write k1.txt "鍵は ${dashes}BEGIN OPENSSH PRIVATE KEY${dashes} です"
+  write k2.txt "AWS は ${akia}ABCDEFGHIJKLMNOP です"
+  write k3.txt "トークン ${ghp}abcdefghijklmnopqrstuvwxyz0123456789 です"
+  run --kind chat --text "$T/k1.txt" --user "$T/user.txt"; [ "$rc" -eq 2 ]; check secrets "private key"
+  run --kind chat --text "$T/k2.txt" --user "$T/user.txt"; [ "$rc" -eq 2 ]; check secrets "aws key"
+  run --kind chat --text "$T/k3.txt" --user "$T/user.txt"; [ "$rc" -eq 2 ]; check secrets "github token"
+  [ ! -e "$FAKE_OUT/prompt.txt" ]; check secrets "agy never called"
+}
+
+test_rejects_other_model() {
+  fresh othermodel; write body.txt "文"; write user.txt "問い"
+  run --kind chat --text "$T/body.txt" --user "$T/user.txt" --model "Claude Opus 5.5 (High)"
+  [ "$rc" -eq 2 ]; check other_model "non-Neon model refused"
+  run --kind chat --text "$T/body.txt" --user "$T/user.txt" --model "Gemini Neon (High)"
+  [ "$rc" -eq 0 ]; check other_model "Neon (High) allowed"
+}
+
 for t in test_chat_ok test_doc_html test_default_model test_agy_fail test_timeout \
-         test_arg_errors test_shell_chars test_too_long test_log_dir_created test_runs_in_empty_dir; do
+         test_arg_errors test_shell_chars test_too_long test_log_dir_created test_runs_in_empty_dir \
+         test_rejects_outside_allowed_dirs test_git_files test_rejects_secrets test_rejects_other_model; do
   "$t"
 done
 echo "passed: $passed  failed: $failed"
