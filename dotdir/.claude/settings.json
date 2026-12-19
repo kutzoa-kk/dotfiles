@@ -19,7 +19,8 @@
       "mcp__plugin_ecc_playwright__browser_navigate",
       "mcp__plugin_ecc_playwright__browser_press_key",
       "mcp__plugin_ecc_playwright__browser_take_screenshot",
-      "mcp__plugin_ecc_playwright__browser_close"
+      "mcp__plugin_ecc_playwright__browser_close",
+      "Bash(/Users/kkmac/.claude/skills/readable-report/scripts/neon-check.sh:*)"
     ],
     "deny": [
       "Bash(bash:*)",

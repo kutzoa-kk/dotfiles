@@ -102,3 +102,4 @@ description: 設計書を、エージェントが読む Markdown（正本）と�
 - 図か表の無い節が、背景・判断の理由の節だけか
 - どの図にも、読み方の1〜2文とキャプションがあるか
 - 使わなかった雛形の節や「セクション本文を書く。」が残っていないか
+- 仕上げに readable-report の文書の点検（`/Users/kkmac/.claude/skills/readable-report/scripts/neon-check.sh --kind doc`）を HTML にかけ、指摘を直す（2回まで）

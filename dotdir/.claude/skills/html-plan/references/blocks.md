@@ -155,6 +155,7 @@ export async function assertUnderLimit(userId: string) {
   <p>Should a failed send retry on its own?</p>
   <label><input type="radio" name="retry" value="3" checked> Yes, 3 times, 5 minutes apart</label>
   <label><input type="radio" name="retry" value="no"> No <small>the user presses “Try again”</small></label>
+  <textarea name="retry.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
 </doc-ask>
 <div data-if="retry=no"><doc-note tone="warn">Then claim 4 fires on the first failure.</doc-note></div>
 ```
@@ -162,6 +163,7 @@ export async function assertUnderLimit(userId: string) {
 - It is a form. Radios pick one; checkboxes with one `name` pick several; `<textarea name>` and `<input type=text name>` take text; `<input type=range name min max value>` is a scale; `<ol class="rank" data-name="x"><li data-value="a">` is drag to rank. `<div class="opts-row">` lays short options side by side.
 - The first `<p>` is the question, 15 words at most.
 - **`checked` is your recommendation.** It gets a “suggested” tag, and “I changed nothing” is then a full answer. Never leave a radio group without one.
+- **Every decision ends with a free-text box**: `<textarea name="<id>.note" placeholder="ほかの案や条件があれば書いてください（任意）">`. The reader can answer outside the options. An empty box adds nothing to the response; a filled one comes back as `note:` with the text quoted.
 - Control names must be unique on the page.
 - `data-if="name=value"` (`!=`, `~` contains, `&&`) on any element shows it only under that answer. Use it for consequences.
 

@@ -77,7 +77,7 @@ Each level answers one question. The question picks the exhibit.
 3. **One exhibit per claim.** A second exhibit means a second claim.
 4. **The closed tree is the summary.** Read only the level-1 claims aloud. They must tell the whole change. So write no TL;DR, no sections and no steps list.
 5. **At most 5 children and 3 levels.**
-6. **A decision sits on the claim it changes**, after the exhibit and before any child claims. Check the option you would pick. If an option removes a claim, say so: “claim 4 goes”. Ask only about forks that change what you build: 2 to 5 per plan.
+6. **A decision sits on the claim it changes**, after the exhibit and before any child claims. Check the option you would pick. If an option removes a claim, say so: “claim 4 goes”. Ask only about forks that change what you build: 2 to 5 per plan. End every decision with a free-text box (`<textarea name="<id>.note">`, see `references/blocks.md`), so the reader can answer outside the options.
 7. **End with `aux="shared"`**, for a record or part several claims use (skip it if there is none), **and `aux="scope"`**, for what is not changing.
 8. **Real over drawn.** Real paths and line numbers for code that exists; fill it with `src="path" lines="a-b"`. Mark code that does not exist yet as a sketch in its title. Quote the user's words; do not reword them.
 9. **Schemas are text in the project's own language**: TypeScript, SQL, protobuf. Never a table or a made-up notation.
@@ -114,8 +114,9 @@ These stay as they are: the words of the user in a `doc-quote`, code, and the te
 3. **Add the how and where claims, then the exhibits, then the decisions.** Read `references/blocks.md` for syntax. Save the page as `docs/superpowers/plans/YYYY-MM-DD-<name>.html`, the same folder and name that superpowers:writing-plans will use for the Markdown plan later.
 4. **Pack.** `node <skill dir>/runtime/pack.mjs plan.html --root <repo>`. It reports errors and warnings by line or claim number. Fix them. It writes `plan.packed.html`, one file that works offline.
 5. **Look at it** in a browser if you can: closed, with each claim open, and at each decision (the “to answer” button goes to them). Check that mockups are not clipped and arrows do not cross labels.
-6. **Hand it over** (next section) with one line in Japanese: 「判断が4つあります。初めから選んである答えは、私ならこう作るという案です。」
-7. **Act on the response.** Apply changed decisions, schema edits, struck calls and each comment. Refer to claims by number. If the answers change the shape of the plan, update the page and send it again. Then call the Skill tool with "superpowers:writing-plans" and turn the settled plan into the Markdown plan that agents execute (same folder and name, `.md`). Build from that Markdown plan, not from this page.
+6. **Check the Japanese.** Run the readable-report document check on `plan.html` (`/Users/kkmac/.claude/skills/readable-report/scripts/neon-check.sh --kind doc --text plan.html --user <request>`) and fix what it flags, up to two rounds. Pack again.
+7. **Hand it over** (next section) with one line in Japanese: 「判断が4つあります。初めから選んである答えは、私ならこう作るという案です。」
+8. **Act on the response.** Apply changed decisions, schema edits, struck calls and each comment. Refer to claims by number. If the answers change the shape of the plan, update the page and send it again. Then call the Skill tool with "superpowers:writing-plans" and turn the settled plan into the Markdown plan that agents execute (same folder and name, `.md`). Build from that Markdown plan, not from this page.
 
 ## Getting the answer back
 

@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>伝わる報告（readable-report）の設計</title>
+  <meta name="description" content="Claude の日本語を、送る前に Gemini Neon が点検し、Claude が直す">
+  <meta name="generator" content="html-report-generator">
+
+  <!--
+    Tailwind CSS v4 — browser build. Scans the document for utility classes
+    (grid, flex, p-4, text-sm, max-w-…, etc.) and injects them at runtime.
+    No build step. Design tokens (color, font, radii) live in the <style>
+    block below as plain CSS custom properties so they work without needing
+    Tailwind to process @theme inline — which the browser build does NOT
+    fully support today (confirmed empirically; see references/interactivity.md).
+  -->
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+
+  <!-- Charts & diagrams. Drop any you don't use. -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
+
+  <style>
+    /* =========================================================================
+       Design tokens. Plain CSS custom properties — referenced from component
+       classes as var(--color-…). See references/design-system.md.
+       ========================================================================= */
+    :root {
+      --color-bg:            oklch(99% 0 0);
+      --color-surface:       oklch(100% 0 0);
+      --color-surface-2:     oklch(97.5% 0 0);
+      --color-border:        oklch(92% 0 0);
+      --color-border-strong: oklch(85% 0 0);
+      --color-ink:           oklch(18% 0 0);
+      --color-muted:         oklch(45% 0 0);
+      --color-faint:         oklch(60% 0 0);
+      --color-accent:        oklch(55% 0.18 255);
+      --color-accent-2:      oklch(62% 0.14 195);
+      --color-success:       oklch(58% 0.15 145);
+      --color-warning:       oklch(72% 0.16 75);
+      --color-danger:        oklch(58% 0.20 25);
+      --color-info:          oklch(60% 0.13 245);
+
+      --color-series-1: oklch(55% 0.18 255);
+      --color-series-2: oklch(62% 0.14 195);
+      --color-series-3: oklch(70% 0.17 75);
+      --color-series-4: oklch(58% 0.20 25);
+      --color-series-5: oklch(50% 0.17 295);
+      --color-series-6: oklch(65% 0.13 145);
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+                   "Hiragino Sans", "Noto Sans JP", "Segoe UI",
+                   Helvetica, Arial, sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+
+    :root.is-dark {
+      --color-bg:            oklch(14% 0 0);
+      --color-surface:       oklch(17% 0 0);
+      --color-surface-2:     oklch(20% 0 0);
+      --color-border:        oklch(28% 0 0);
+      --color-border-strong: oklch(38% 0 0);
+      --color-ink:           oklch(96% 0 0);
+      --color-muted:         oklch(72% 0 0);
+      --color-faint:         oklch(55% 0 0);
+      --color-accent:        oklch(72% 0.16 255);
+      --color-accent-2:      oklch(75% 0.13 195);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* =========================================================================
+       Base
+       ========================================================================= */
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.65;
+      color: var(--color-ink);
+      background: var(--color-bg);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    a {
+      color: var(--color-accent);
+      text-decoration: none;
+      border-bottom: 1px solid color-mix(in oklch, var(--color-accent), transparent 70%);
+      transition: border-color 120ms ease;
+    }
+    a:hover { border-bottom-color: var(--color-accent); }
+    h1, h2, h3, h4 { font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; margin: 0; }
+    h1 { font-size: clamp(2rem, 1.5rem + 1.6vw, 2.75rem); }
+    h2 {
+      font-size: 1.625rem;
+      margin-top: clamp(3rem, 4rem + 2vw, 6rem);
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--color-border);
+      scroll-margin-top: 1rem;
+    }
+    h3 { font-size: 1.25rem; margin-top: 2.5rem; scroll-margin-top: 1rem; }
+    p, ul, ol { margin: 0 0 1rem; }
+    ul, ol { padding-left: 1.25em; }
+    li + li { margin-top: 0.5rem; }
+    hr { border: 0; border-top: 1px solid var(--color-border); margin: 2rem 0; }
+    code, pre, kbd, samp { font-family: var(--font-mono); font-size: 0.9em; }
+    code:not(pre code) {
+      background: var(--color-surface-2);
+      border: 1px solid var(--color-border);
+      padding: 0.1em 0.35em;
+      border-radius: 4px;
+    }
+    pre {
+      background: var(--color-surface-2);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1rem 1.5rem;
+      overflow-x: auto;
+      line-height: 1.4;
+    }
+    :focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
+    /* =========================================================================
+       Shell
+       ========================================================================= */
+    .report-shell {
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      max-width: calc(240px + 880px + 8rem);
+      margin: 0 auto;
+      padding: 0 1.25rem;
+      gap: 4rem;
+    }
+    @media (max-width: 900px) {
+      .report-shell { grid-template-columns: 1fr; gap: 0; }
+      .toc { position: static !important; height: auto !important; padding-top: 1rem; }
+    }
+
+    main { padding: 3rem 0 6rem; min-width: 0; max-width: 880px; }
+
+    /* =========================================================================
+       TOC
+       ========================================================================= */
+    .toc {
+      position: sticky;
+      top: 0;
+      align-self: start;
+      height: 100vh;
+      padding: 2rem 0 1.25rem;
+      overflow-y: auto;
+      border-right: 1px solid var(--color-border);
+      font-size: 0.8125rem;
+    }
+    .toc__heading {
+      font-size: 0.75rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--color-faint);
+      margin: 0 0 0.75rem;
+      padding-right: 1rem;
+    }
+    .toc__list { list-style: none; padding: 0; margin: 0; }
+    .toc__link {
+      display: block;
+      padding: 0.25rem 0.75rem 0.25rem 1rem;
+      color: var(--color-muted);
+      border-bottom: 0;
+      border-left: 2px solid transparent;
+      margin-left: -2px;
+      transition: color 120ms ease, border-color 120ms ease;
+    }
+    .toc__link:hover { color: var(--color-ink); }
+    .toc__link.is-active {
+      color: var(--color-ink);
+      border-left-color: var(--color-accent);
+      font-weight: 500;
+    }
+
+    /* =========================================================================
+       Type helpers
+       ========================================================================= */
+    .lead    { font-size: 1.125rem; color: var(--color-muted); }
+    .caption { font-size: 0.8125rem; color: var(--color-faint); }
+    .eyebrow {
+      font-size: 0.75rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--color-faint);
+      margin: 0 0 0.75rem;
+    }
+
+    /* =========================================================================
+       Report header
+       ========================================================================= */
+    .report-header { padding-bottom: 1.5rem; border-bottom: 1px solid var(--color-border); margin-bottom: 1.5rem; }
+    .report-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1.5rem;
+      color: var(--color-muted);
+      font-size: 0.8125rem;
+      margin: 1rem 0 0;
+    }
+    .report-meta dt { display: inline; font-weight: 500; color: var(--color-faint); }
+    .report-meta dd { display: inline; margin: 0 0 0 0.25em; }
+
+    /* =========================================================================
+       Theme toggle
+       ========================================================================= */
+    .theme-toggle {
+      position: fixed;
+      top: 1rem;
+      right: 1rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.5rem 0.75rem;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 999px;
+      color: var(--color-muted);
+      font: inherit;
+      font-size: 0.8125rem;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04), 0 1px 1px rgba(0,0,0,0.03);
+      z-index: 10;
+    }
+    .theme-toggle:hover { color: var(--color-ink); }
+
+    /* =========================================================================
+       KPI cards
+       ========================================================================= */
+    .grid-kpi {
+      display: grid;
+      gap: 1rem;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      margin: 1.5rem 0 2rem;
+    }
+    .kpi {
+      padding: 1rem 1.5rem;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+    }
+    .kpi__label { font-size: 0.8125rem; color: var(--color-muted); margin: 0 0 0.5rem; }
+    .kpi__value { font-size: 1.75rem; font-weight: 600; line-height: 1; letter-spacing: -0.02em; }
+    .kpi__delta { display: inline-flex; align-items: center; gap: 0.2em; margin-top: 0.5rem; font-size: 0.8125rem; }
+    .kpi__delta--up   { color: var(--color-success); }
+    .kpi__delta--down { color: var(--color-danger); }
+    .kpi__delta--flat { color: var(--color-faint); }
+
+    /* =========================================================================
+       Card / chart-card
+       ========================================================================= */
+    .card, .chart-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin: 1.5rem 0;
+    }
+    .chart-card__header {
+      display: flex; align-items: baseline; justify-content: space-between;
+      gap: 0.75rem; margin-bottom: 1rem;
+    }
+    .chart-card__title { font-size: 1rem; font-weight: 600; margin: 0; }
+    .chart-card__meta { font-size: 0.8125rem; color: var(--color-faint); }
+    .chart-wrap { position: relative; height: 320px; }
+
+    /* =========================================================================
+       Table
+       ========================================================================= */
+    .table-wrap { margin: 1.5rem 0; }
+    .table-toolbar {
+      display: flex; gap: 0.75rem; align-items: center;
+      margin-bottom: 0.75rem; flex-wrap: wrap;
+    }
+    .table-toolbar input[type="search"],
+    .table-toolbar select {
+      padding: 0.5rem 0.75rem;
+      border: 1px solid var(--color-border);
+      border-radius: 4px;
+      background: var(--color-surface);
+      color: var(--color-ink);
+      font: inherit;
+      font-size: 0.8125rem;
+    }
+    .table-toolbar input[type="search"] { flex: 1 1 220px; max-width: 320px; }
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8125rem;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .data-table thead th {
+      background: var(--color-surface-2);
+      text-align: left;
+      font-weight: 600;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--color-border);
+      cursor: pointer;
+      user-select: none;
+      position: sticky;
+      top: 0;
+    }
+    .data-table thead th[data-sort]:hover { color: var(--color-accent); }
+    .data-table thead th .sort-indicator { opacity: 0.4; margin-left: 0.25em; font-size: 0.85em; }
+    .data-table thead th.is-sorted .sort-indicator { opacity: 1; color: var(--color-accent); }
+    .data-table tbody td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); }
+    .data-table tbody tr:last-child td { border-bottom: 0; }
+    .data-table tbody tr:hover td { background: var(--color-surface-2); }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+    /* =========================================================================
+       Tabs
+       ========================================================================= */
+    .tabs { margin: 1.5rem 0; }
+    .tabs__list {
+      display: flex; gap: 0;
+      border-bottom: 1px solid var(--color-border);
+      padding: 0; margin: 0 0 1rem; list-style: none; flex-wrap: wrap;
+    }
+    .tabs__trigger {
+      padding: 0.75rem 1rem;
+      background: none; border: 0;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      color: var(--color-muted);
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+      transition: color 120ms ease;
+    }
+    .tabs__trigger[aria-selected="true"] {
+      color: var(--color-ink);
+      border-bottom-color: var(--color-accent);
+    }
+    .tabs__trigger:hover { color: var(--color-ink); }
+    .tabs__panel { display: none; }
+    .tabs__panel[aria-hidden="false"] { display: block; }
+
+    /* =========================================================================
+       Accordion
+       ========================================================================= */
+    .accordion details {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      margin-bottom: 0.75rem;
+      background: var(--color-surface);
+      overflow: hidden;
+    }
+    .accordion summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 0.75rem 1.5rem;
+      font-weight: 500;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .accordion summary::-webkit-details-marker { display: none; }
+    .accordion summary::after {
+      content: "+";
+      font-size: 1.25em;
+      color: var(--color-faint);
+      transition: transform 120ms ease;
+    }
+    .accordion details[open] summary::after { content: "−"; }
+    .accordion__body { padding: 0 1.5rem 1.5rem; }
+
+    /* =========================================================================
+       Badges & pips
+       ========================================================================= */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35em;
+      padding: 0.15em 0.6em;
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      border-radius: 999px;
+      border: 1px solid;
+      white-space: nowrap;
+    }
+    .badge--critical { color: var(--color-danger);  border-color: color-mix(in oklch, var(--color-danger), transparent 60%);  background: color-mix(in oklch, var(--color-danger), transparent 90%); }
+    .badge--high     { color: var(--color-warning); border-color: color-mix(in oklch, var(--color-warning), transparent 60%); background: color-mix(in oklch, var(--color-warning), transparent 90%); }
+    .badge--medium   { color: var(--color-info);    border-color: color-mix(in oklch, var(--color-info), transparent 60%);    background: color-mix(in oklch, var(--color-info), transparent 90%); }
+    .badge--low      { color: var(--color-muted); border-color: var(--color-border); background: var(--color-surface-2); }
+    .badge--success  { color: var(--color-success); border-color: color-mix(in oklch, var(--color-success), transparent 60%); background: color-mix(in oklch, var(--color-success), transparent 90%); }
+
+    .pip { display:inline-block; width:.5rem; height:.5rem; border-radius:50%; vertical-align: middle; }
+    .pip--success { background: var(--color-success); }
+    .pip--warning { background: var(--color-warning); }
+    .pip--danger  { background: var(--color-danger);  }
+    .pip--info    { background: var(--color-info);    }
+
+    /* =========================================================================
+       Timeline
+       ========================================================================= */
+    .timeline { list-style: none; padding: 0; margin: 1.5rem 0; position: relative; }
+    .timeline::before {
+      content: "";
+      position: absolute;
+      left: 7px; top: 4px; bottom: 4px;
+      width: 1px;
+      background: var(--color-border);
+    }
+    .timeline li {
+      padding-left: 2rem;
+      position: relative;
+      margin-bottom: 1.5rem;
+    }
+    .timeline li::before {
+      content: "";
+      position: absolute;
+      left: 2px; top: 8px;
+      width: 11px; height: 11px;
+      border-radius: 50%;
+      background: var(--color-surface);
+      border: 2px solid var(--color-accent);
+    }
+    .timeline__date { font-size: 0.8125rem; color: var(--color-faint); margin: 0; }
+    .timeline__title { font-weight: 600; margin: 0 0 0.25rem; }
+
+    /* =========================================================================
+       Architecture / mermaid
+       ========================================================================= */
+    .architecture {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin: 1.5rem 0;
+      overflow-x: auto;
+    }
+    .architecture .mermaid { display: flex; justify-content: center; }
+
+    /* =========================================================================
+       Diagram zoom lightbox — click any .architecture svg to view fullscreen.
+       Wide LR flowcharts get scaled down to fit the ~880px column and become
+       unreadable; this is the default remedy (wheel = zoom, drag = pan,
+       Esc / backdrop click = close). Wired by the script at the bottom.
+       ========================================================================= */
+    .architecture svg { cursor: zoom-in; }
+    .diagram-lightbox { position: fixed; inset: 0; z-index: 50; background: color-mix(in oklch, var(--color-bg), transparent 6%); backdrop-filter: blur(4px); display: none; }
+    .diagram-lightbox.is-open { display: block; }
+    .diagram-lightbox__stage { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; }
+    .diagram-lightbox__stage.is-panning { cursor: grabbing; }
+    .diagram-lightbox__stage svg { position: absolute; top: 0; left: 0; transform-origin: 0 0; max-width: none !important; }
+    .diagram-lightbox__bar { position: absolute; top: 1rem; right: 1rem; z-index: 2; display: flex; gap: 0.5rem; }
+    .diagram-lightbox__btn { min-width: 2.25rem; height: 2.25rem; padding: 0 0.6rem; display: inline-flex; align-items: center; justify-content: center; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-ink); font: inherit; font-size: 0.9375rem; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .diagram-lightbox__btn:hover { border-color: var(--color-border-strong); }
+    .diagram-lightbox__hint { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); margin: 0; font-size: 0.8125rem; color: var(--color-muted); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 999px; padding: 0.25rem 0.9rem; white-space: nowrap; }
+
+    /* =========================================================================
+       Footer
+       ========================================================================= */
+    .report-footer {
+      margin-top: clamp(3rem, 4rem + 2vw, 6rem);
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--color-border);
+      color: var(--color-faint);
+      font-size: 0.8125rem;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+
+    /* =========================================================================
+       Print
+       ========================================================================= */
+    @media print {
+      /* 暗い面のまま印刷されても読めるよう、:root.is-dark が上書きする値を
+         明るい面の値へ戻す。背景だけ戻すと、白地に白い文字が残る。 */
+      :root, :root.is-dark {
+        --color-bg: white; --color-surface: white; --color-surface-2: white;
+        --color-border: oklch(85% 0 0); --color-border-strong: oklch(70% 0 0);
+        --color-ink: oklch(18% 0 0); --color-muted: oklch(45% 0 0); --color-faint: oklch(55% 0 0);
+        --color-accent: oklch(55% 0.18 255); --color-accent-2: oklch(62% 0.14 195);
+      }
+      .report-shell { display: block; padding: 0; }
+      .toc, .theme-toggle, .no-print { display: none !important; }
+      main { padding: 0; max-width: none; }
+      a { color: inherit; border-bottom: 0; }
+      section, .card, .chart-card, .data-table { break-inside: avoid; page-break-inside: avoid; }
+      h1, h2, h3 { break-after: avoid; }
+      body { font-size: 11pt; }
+    }
+  </style>
+</head>
+<body>
+
+  <button class="theme-toggle no-print" type="button" id="themeToggle" aria-label="テーマを切り替え">
+    <span aria-hidden="true">◐</span><span data-theme-label>Auto</span>
+  </button>
+
+  <div class="report-shell">
+
+    <!-- TOC built at runtime from <section data-toc="…"> -->
+    <nav class="toc no-print" aria-label="目次">
+      <p class="toc__heading">目次</p>
+      <ul class="toc__list" id="tocList"></ul>
+    </nav>
+
+    <main>
+
+      <!-- =================== HEADER =================== -->
+      <header class="report-header">
+        <p class="eyebrow">設計書</p>
+        <h1>伝わる報告（readable-report）の設計</h1>
+        <p class="lead" style="margin-top:0.75rem;">Claude の日本語を、送る前に Gemini Neon が点検し、Claude が直す</p>
+        <dl class="report-meta">
+          <span><dt>作成者</dt><dd>Claude</dd></span>
+          <span><dt>ステータス</dt><dd><span class="pip pip--success"></span> 承認済み</dd></span>
+        </dl>
+      </header>
+
+      
+      <section id="overview" data-toc="全体像">
+        <h2 style="margin-top:0;padding-top:0;border-top:0;">ひと目で分かる全体像</h2>
+        <p>Claude の返事や報告に出てくる造語・意味の通らない文・問いに答えていない文を、あなたに届く前に取り除く仕組みです。Claude が書いた下書きを Gemini Neon が読み、「通じないところ」だけを指摘します。Neon は、手元の agy（Antigravity CLI）から呼び出します。直すのは、作業の中身を知っている Claude です。</p>
+        <p>会話の返事も、完了の報告・レポート・判断の依頼・計画の HTML も、同じ点検を通します。報告を HTML にしたときは、会話には「何をしたか」「判断してほしいこと」「ファイルの場所」の3行だけを書きます。</p>
+        <figure class="architecture">
+          <pre class="mermaid">
+flowchart LR
+  U["あなた"] -->|"発言"| C["Claude"]
+  C -->|"下書き・あなたの発言"| S["点検スクリプト（新規）"]
+  S -->|"本文・読み手の情報"| N["Gemini Neon（agy 経由）"]
+  N -->|"通じない箇所の指摘"| S
+  S -->|"指摘"| C
+  C -->|"直した返事・HTML"| U
+  R["決まり（新規・毎回読み込む）"] -.->|"手順"| C
+          </pre>
+          <figcaption>Neon は指摘だけを返し、書き直すのは Claude です。あなたが返事として見るのは、直した後の文だけです。</figcaption>
+        </figure>
+        <p>状態：承認済み（2026-12-18、2026-12-19 更新）。決めたことは<a href="#risks">リスクと決めたこと</a>にあります。細部はエージェント用の <a href="2026-12-18-readable-report-design.md">設計書（Markdown）</a> にあります。</p>
+      </section>
+
+      <section id="background" data-toc="背景">
+        <h2>背景と試験の結果</h2>
+        <p>あなたの言葉は「Claude の日本語がおかしく、勝手に造語したりするので、理解が難しくなる」でした。普段の返事も読みづらいと言われています。そこで、設計の前に Neon がこの種の問題を見つけられるかを試しました。</p>
+        <p>Neon には、丁寧さと速さの段階（低・中・高など）があり、高いほど丁寧で遅くなります。表の「低」「中」はこの段階です。</p>
+        <table class="data-table">
+          <thead><tr><th>試したこと</th><th>結果</th><th>設計への反映</th></tr></thead>
+          <tbody>
+            <tr><td>造語を20個入れた作り物の報告を、高の段階で点検</td><td>20個すべて見つけた（約2分20秒）。全文を書き直させると、意味が分からない言葉が【要確認】だらけになった</td><td>Neon は指摘だけ。直すのは Claude</td></tr>
+            <tr><td>Claude の実際の返事を、読み手の情報なしで点検</td><td>8件の指摘のうち7件は、あなたが知っている名前（HTML、Claude など）への不要な指摘だった</td><td>あなたが知っている名前の一覧を添える</td></tr>
+            <tr><td>読み手の情報とあなたの発言を添え、低の段階で点検</td><td>19秒。不要な指摘は消えた。しかし「会話の返事を点検しない案は、あなたの困りごとと食い違う」という一番大きな問題は拾えなかった</td><td>低の段階は使わない</td></tr>
+            <tr><td>同じ条件で、中の段階で点検</td><td>42秒。造語、文のつながりの切れ、あなたの問いとの食い違いを拾えた</td><td>会話も文書も中の段階を既定にする</td></tr>
+            <tr><td>約4,300字の文書を、中の段階で点検</td><td>60秒で返ってきた</td><td>報告の HTML も同じ方法で点検できる</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="architecture" data-toc="部品">
+        <h2>作るものと使うもの</h2>
+        <p>新しく作るものは、Claude の設定のフォルダ（<code>~/.claude/</code>。この dotfiles の <code>dotdir/.claude/</code> から置かれる）の下に置きます。図・HTML・画面の録画を作る部品は、すでにあるスキルをそのまま使います。</p>
+        <table class="data-table">
+          <thead><tr><th>部品</th><th>役割</th><th>新規／既存</th></tr></thead>
+          <tbody>
+            <tr><td>決まり（<code>~/.claude/rules/readable-report.md</code>）</td><td>毎回の会話に読み込まれ、返事を点検にかける手順と、Neon に送らない条件を Claude に守らせる</td><td>新規</td></tr>
+            <tr><td>スキル（<code>~/.claude/skills/readable-report/</code>）</td><td>報告・判断の依頼・計画の形の選び方と、文書の点検の手順</td><td>新規</td></tr>
+            <tr><td>点検スクリプト（スキルの中の <code>scripts/neon-check.sh</code>）</td><td>下書きに読み手の情報とあなたの発言を添えて Neon に渡し、指摘を返す。点検ごとに記録を1行残す（本文は残さない）</td><td>新規</td></tr>
+            <tr><td>直した言い回しの記録</td><td>Neon の指摘で直した言い回しを、新しい記録ファイル（<code>~/.claude/logs/neon-check/fixes.jsonl</code>）に残す。同じ言い回しを2回直したら、Claude の日本語の決まりを書いた既存のファイル（<code>japanese-style-guide.md</code>）に足す</td><td>新規</td></tr>
+          </tbody>
+        </table>
+        <p>使う既存のスキル：</p>
+        <table class="data-table">
+          <thead><tr><th>作るもの</th><th>使うスキル</th></tr></thead>
+          <tbody>
+            <tr><td>HTML の報告・判断の依頼</td><td>html-report-generator</td></tr>
+            <tr><td>構成や流れの図</td><td>archify</td></tr>
+            <tr><td>複数ファイルにまたがる計画の HTML</td><td>html-plan</td></tr>
+            <tr><td>設計書（Markdown と HTML の対）</td><td>design-doc</td></tr>
+            <tr><td>画面の操作の録画</td><td>ui-demo（ECC プラグインに入っているスキル）</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="flow" data-toc="流れ">
+        <h2>会話の返事の流れ</h2>
+        <p>対象は、あなたが直接読む会話の返事だけです。Claude が別の AI から頼まれて動くとき（サブエージェント、自動実行、Orca の作業者）は点検しません。</p>
+        <figure class="architecture">
+          <pre class="mermaid">
+sequenceDiagram
+  participant U as あなた
+  participant C as Claude
+  participant N as Gemini Neon
+  U->>C: 発言
+  C->>C: 返事を下書きし、ファイルに書く
+  alt 個人情報・研究の生データ・顧客の情報・秘密を含む
+    C->>C: 日本語の決まりに照らして自分で点検
+    C->>U: 返事（最後に「外部の点検なし」と1行）
+  else それ以外
+    C->>N: 下書き・あなたの発言・読み手の情報
+    N-->>C: 通じない箇所の指摘（約40秒）
+    C->>C: 採る指摘を決めて直す（1回だけ）
+    C->>U: 直した返事
+  end
+          </pre>
+          <figcaption>返事の本文には、直した文だけを出します。点検の後に文を足しません。</figcaption>
+        </figure>
+        <p>1文で終わる返事と、作業の途中でツールを呼ぶ前の一言は点検しません。途中の一言は1文に限ります。Neon の点検ができなかったとき（失敗・時間切れ・長すぎる文など）は、直さずに送り、最後に「未点検」と1行添えます。</p>
+      </section>
+
+      <section id="reports" data-toc="報告の形">
+        <h2>報告・判断の依頼・計画の形</h2>
+        <table class="data-table">
+          <thead><tr><th>場面</th><th>形</th></tr></thead>
+          <tbody>
+            <tr><td>質問への答え・短いやりとり・小さな作業の完了</td><td>会話の返事</td></tr>
+            <tr><td>作業完了の報告（変えたファイルが3つ以上、または表・比較・図が要る）・レポート</td><td>HTML。構成や流れは図</td></tr>
+            <tr><td>判断を仰ぐ（選択肢が2〜4個で、数行で説明できる）</td><td>画面で選ぶ質問</td></tr>
+            <tr><td>判断を仰ぐ（比べる項目が多い）</td><td>選択肢を並べた HTML。判断ごとに自由記述の欄を置き、最後に選んだ答えと自由記述を写す「回答を写す」ボタンを置く。答えは会話に貼ってもらう</td></tr>
+            <tr><td>複数ファイルにまたがる計画</td><td>計画の HTML</td></tr>
+            <tr><td>何を作るかの設計</td><td>設計書の Markdown と HTML</td></tr>
+            <tr><td>画面の操作の流れを見せる</td><td>画面の録画</td></tr>
+          </tbody>
+        </table>
+        <p>報告の HTML は <code>~/claude-reports/&lt;リポジトリ名&gt;/</code> に日付と主題の名前で置き、ブラウザで開きます。人に渡す成果物は、成果物の置き場所の決まり（deliverable-storage）に従います。</p>
+        <p>HTML は、本文と図の説明文を Neon に送って点検します。図の中の文字は点検しません。文書の点検は2回までです。会話の3行の案内も、会話の返事として点検します。</p>
+      </section>
+
+      <section id="alternatives" data-toc="検討した案">
+        <h2>検討した案と選んだ理由</h2>
+        <table class="data-table">
+          <thead><tr><th>選んだ案</th><th>退けた案</th><th>理由</th></tr></thead>
+          <tbody>
+            <tr><td>決まりに書き、Claude が毎回守る</td><td>フックで自動点検する</td><td>あなたの選択。フックでは、直す前の文が返事の本文として先に画面に出る</td></tr>
+            <tr><td>会話の返事も点検する</td><td>報告と HTML だけ点検する</td><td>普段の返事も読みづらいと言われたため</td></tr>
+            <tr><td>Neon は指摘だけ</td><td>Neon が全文を書き直す</td><td>言葉の本当の意味を知るのは、作業した Claude だけ</td></tr>
+            <tr><td>手元のスキルを使う</td><td>YouTube の動画（まさおさんの「Skill 4選」）で紹介された有料のスキルを買う</td><td>中身を確かめられず、HTML と図は手元のスキルで足りる</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="risks" data-toc="決めたこと">
+        <h2>リスクと決めたこと</h2>
+        <ul>
+          <li>返事のたびに約40秒、文書1回につき約1分、待ち時間が増えます。</li>
+          <li>返事と文書の本文が Google に送られます。Neon に送らない条件（個人情報、患者・被験者の情報、研究の生データ、顧客の情報、秘密）に当たる文は送りません。迷ったら送りません。</li>
+          <li>Claude が決まりを守り忘れると、点検が抜けます。あなたが頼んだときに、Claude が点検の記録と会話の記録を突き合わせ、点検が抜けた返事を数えます。</li>
+        </ul>
+        <p>決めたこと（2026-12-18 のあなたの回答）：</p>
+        <ol>
+          <li>点検スクリプトを、毎回の許可の確認なしで動かせるよう、Claude Code の設定（<code>settings.json</code>）に足す。</li>
+          <li>未発表の研究の結果（論文の数値）を含む返事と文書も、Neon に送る。送らないのは、個人情報、患者・被験者の情報、被験者ごとの生データ、顧客の情報、秘密だけ。</li>
+          <li>返事の下書きが、画面に出る Write や Bash の行の中に折りたたまれて見えることは許す。</li>
+          <li>フックでの強制には今は切り替えない。点検を忘れた回数を数えてから決める。</li>
+        </ol>
+        <p>決めたこと（2026-12-19 の計画へのあなたの回答）：</p>
+        <ol>
+          <li>決まりのファイルは、置いた時点ですべての会話に効かせる。</li>
+          <li>HTML を作る既存のスキル3つ（html-report-generator・html-plan・design-doc）にも、仕上げに Neon の点検をかける1行を足す。</li>
+          <li>同じ言い回しを2回直したら、聞かずに japanese-style-guide.md に足し、足したことを返事で伝える。</li>
+          <li>HTML で判断を仰ぐときは、選択肢に加えて、判断ごとに自由記述の欄を置く。</li>
+        </ol>
+      </section>
+
+      <footer class="report-footer">
+        <span>作成 2026-12-18 ／ 更新 2026-12-19</span>
+        <span>v1.0</span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    /* ---------- Theme toggle: auto → light → dark → auto ---------- */
+    (function () {
+      const root = document.documentElement;
+      const btn = document.getElementById('themeToggle');
+      if (!btn) return;
+      const label = btn.querySelector('[data-theme-label]');
+      const apply = mode => {
+        root.dataset.theme = mode;
+        if (label) label.textContent = mode === 'auto' ? 'Auto' : mode === 'dark' ? 'Dark' : 'Light';
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        root.classList.toggle('is-dark', mode === 'dark' || (mode === 'auto' && prefersDark));
+      };
+      apply(localStorage.getItem('theme') || 'auto');
+      btn.addEventListener('click', () => {
+        const next = { auto: 'light', light: 'dark', dark: 'auto' }[root.dataset.theme] || 'auto';
+        localStorage.setItem('theme', next);
+        apply(next);
+      });
+      window.matchMedia('(prefers-color-scheme: dark)')
+        .addEventListener('change', () => { if (root.dataset.theme === 'auto') apply('auto'); });
+    })();
+
+    /* ---------- TOC build + scrollspy ---------- */
+    (function () {
+      const list = document.getElementById('tocList');
+      if (!list) return;
+      const sections = Array.from(document.querySelectorAll('section[data-toc]'));
+      const items = sections.map(s => {
+        const li = document.createElement('li');
+        const a  = document.createElement('a');
+        a.href = '#' + s.id;
+        a.className = 'toc__link';
+        a.textContent = s.dataset.toc;
+        li.appendChild(a); list.appendChild(li);
+        return { section: s, link: a };
+      });
+      const obs = new IntersectionObserver(entries => {
+        entries.forEach(e => {
+          if (e.isIntersecting) {
+            items.forEach(({ link }) => link.classList.remove('is-active'));
+            const m = items.find(i => i.section === e.target);
+            if (m) m.link.classList.add('is-active');
+          }
+        });
+      }, { rootMargin: '-40% 0px -55% 0px', threshold: 0 });
+      sections.forEach(s => obs.observe(s));
+    })();
+
+    /* ---------- Tabs ---------- */
+    document.querySelectorAll('[data-tabs]').forEach(group => {
+      const triggers = group.querySelectorAll('[role="tab"]');
+      triggers.forEach(t => t.addEventListener('click', () => {
+        triggers.forEach(o => {
+          const sel = o === t;
+          o.setAttribute('aria-selected', sel);
+          const p = document.getElementById(o.getAttribute('aria-controls'));
+          if (p) p.setAttribute('aria-hidden', !sel);
+        });
+      }));
+    });
+
+    /* ---------- Sortable / filterable / searchable table ---------- */
+    document.querySelectorAll('[data-sortable-table]').forEach(wrap => {
+      const table = wrap.querySelector('table');
+      const tbody = table.querySelector('tbody');
+      const rows  = Array.from(tbody.querySelectorAll('tr'));
+      const search = wrap.querySelector('[data-table-search]');
+      const filters = wrap.querySelectorAll('[data-table-filter]');
+
+      const parse = (text, type) => {
+        if (type === 'number') return parseFloat(text.replace(/[^\d.\-]/g, '')) || 0;
+        if (type === 'date') return new Date(text).getTime() || 0;
+        return text.toLowerCase();
+      };
+
+      table.querySelectorAll('thead th[data-sort]').forEach((th, idx) => {
+        th.addEventListener('click', () => {
+          const type = th.dataset.sort;
+          const asc  = !th.classList.contains('is-sorted-asc');
+          table.querySelectorAll('thead th').forEach(o => {
+            o.classList.remove('is-sorted', 'is-sorted-asc', 'is-sorted-desc');
+            const ind = o.querySelector('.sort-indicator'); if (ind) ind.textContent = '↕';
+          });
+          th.classList.add('is-sorted', asc ? 'is-sorted-asc' : 'is-sorted-desc');
+          const ind = th.querySelector('.sort-indicator'); if (ind) ind.textContent = asc ? '↑' : '↓';
+          rows.sort((a, b) => {
+            const av = parse(a.children[idx].textContent.trim(), type);
+            const bv = parse(b.children[idx].textContent.trim(), type);
+            return av < bv ? (asc ? -1 : 1) : av > bv ? (asc ? 1 : -1) : 0;
+          });
+          rows.forEach(r => tbody.appendChild(r));
+        });
+      });
+
+      const apply = () => {
+        const q = (search?.value || '').toLowerCase().trim();
+        const active = {};
+        filters.forEach(f => { if (f.value) active[f.dataset.tableFilter] = f.value.toLowerCase(); });
+        rows.forEach(row => {
+          const text = row.textContent.toLowerCase();
+          let visible = !q || text.includes(q);
+          if (visible) for (const [, v] of Object.entries(active)) if (!text.includes(v)) { visible = false; break; }
+          row.style.display = visible ? '' : 'none';
+        });
+      };
+      search?.addEventListener('input', apply);
+      filters.forEach(f => f.addEventListener('change', apply));
+    });
+
+    /* ---------- Diagram zoom lightbox (click .architecture svg) ----------
+       Clone the rendered SVG at its viewBox natural size, fit it to the
+       viewport, then wheel-zoom around the cursor / drag-pan / Esc to close.
+       Works for Mermaid output and hand-written inline SVG alike. */
+    (function () {
+      const box = document.createElement('div');
+      box.className = 'diagram-lightbox';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', '図の拡大表示');
+      box.innerHTML =
+        '<div class="diagram-lightbox__stage"></div>' +
+        '<div class="diagram-lightbox__bar">' +
+          '<button type="button" class="diagram-lightbox__btn" data-zoom-out aria-label="縮小">−</button>' +
+          '<button type="button" class="diagram-lightbox__btn" data-zoom-reset aria-label="全体表示に戻す">100%</button>' +
+          '<button type="button" class="diagram-lightbox__btn" data-zoom-in aria-label="拡大">＋</button>' +
+          '<button type="button" class="diagram-lightbox__btn" data-close aria-label="閉じる">✕</button>' +
+        '</div>' +
+        '<p class="diagram-lightbox__hint">ホイールで拡縮 / ドラッグで移動 / Esc で閉じる</p>';
+      document.body.appendChild(box);
+      const stage = box.querySelector('.diagram-lightbox__stage');
+      const resetBtn = box.querySelector('[data-zoom-reset]');
+      let scale = 1, tx = 0, ty = 0, opener = null;
+
+      const render = () => {
+        const svg = stage.querySelector('svg');
+        if (svg) svg.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+        resetBtn.textContent = Math.round(scale * 100) + '%';
+      };
+      const zoomAt = (cx, cy, factor) => {
+        // Keep the point under the cursor fixed: p' = t + s·p  (origin 0 0).
+        const next = Math.min(8, Math.max(0.2, scale * factor));
+        tx = cx - (cx - tx) * (next / scale);
+        ty = cy - (cy - ty) * (next / scale);
+        scale = next;
+        render();
+      };
+      const fit = () => {
+        const svg = stage.querySelector('svg');
+        if (!svg) return;
+        const w = parseFloat(svg.style.width) || 800;
+        const h = parseFloat(svg.style.height) || 600;
+        scale = Math.min((innerWidth - 64) / w, (innerHeight - 96) / h);
+        tx = (innerWidth - w * scale) / 2;
+        ty = (innerHeight - h * scale) / 2;
+        render();
+      };
+      const openBox = source => {
+        opener = document.activeElement;
+        stage.innerHTML = '';
+        const clone = source.cloneNode(true);
+        const vb = source.viewBox && source.viewBox.baseVal;
+        const w = (vb && vb.width) || source.getBoundingClientRect().width || 800;
+        const h = (vb && vb.height) || source.getBoundingClientRect().height || 600;
+        clone.style.maxWidth = 'none';   // Mermaid sets inline max-width; undo it on the clone.
+        clone.style.width = w + 'px';
+        clone.style.height = h + 'px';
+        stage.appendChild(clone);
+        box.classList.add('is-open');
+        document.body.style.overflow = 'hidden';
+        fit();
+        box.querySelector('[data-close]').focus();
+      };
+      const closeBox = () => {
+        box.classList.remove('is-open');
+        document.body.style.overflow = '';
+        if (opener && opener.focus) opener.focus();
+      };
+
+      document.addEventListener('click', e => {
+        const svg = e.target.closest && e.target.closest('.architecture svg');
+        if (svg) openBox(svg);
+      });
+      box.querySelector('[data-close]').addEventListener('click', closeBox);
+      box.querySelector('[data-zoom-in]').addEventListener('click', () => zoomAt(innerWidth / 2, innerHeight / 2, 1.25));
+      box.querySelector('[data-zoom-out]').addEventListener('click', () => zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.25));
+      resetBtn.addEventListener('click', fit);
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && box.classList.contains('is-open')) closeBox();
+      });
+      // Wheel listener must be non-passive to preventDefault page scroll.
+      stage.addEventListener('wheel', e => {
+        e.preventDefault();
+        zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.15 : 1 / 1.15);
+      }, { passive: false });
+
+      let pan = null;
+      stage.addEventListener('pointerdown', e => {
+        pan = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+        stage.classList.add('is-panning');
+        stage.setPointerCapture(e.pointerId);
+      });
+      stage.addEventListener('pointermove', e => {
+        if (!pan || e.pointerId !== pan.id) return;
+        const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+        pan.x = e.clientX; pan.y = e.clientY;
+        pan.moved += Math.abs(dx) + Math.abs(dy);
+        tx += dx; ty += dy;
+        render();
+      });
+      stage.addEventListener('pointerup', e => {
+        if (!pan || e.pointerId !== pan.id) return;
+        // A motionless click on the backdrop (not the SVG) closes the box.
+        const wasClick = pan.moved < 5 && !e.target.closest('svg');
+        stage.classList.remove('is-panning');
+        pan = null;
+        if (wasClick) closeBox();
+      });
+    })();
+
+    /* ---------- Chart.js theme + sample chart ---------- */
+    window.addEventListener('load', () => {
+      if (typeof Chart !== 'undefined') {
+        const cs = getComputedStyle(document.documentElement);
+        const t = n => cs.getPropertyValue(n).trim();
+        Chart.defaults.font.family = t('--font-sans');
+        Chart.defaults.font.size = 12;
+        Chart.defaults.color = t('--color-muted');
+        Chart.defaults.borderColor = t('--color-border');
+        Chart.defaults.plugins.legend.labels.boxWidth = 10;
+        Chart.defaults.plugins.legend.labels.boxHeight = 10;
+        Chart.defaults.plugins.legend.labels.usePointStyle = true;
+
+        const ctx = document.getElementById('chart-daily');
+        if (ctx) {
+          const labels = Array.from({ length: 30 }, (_, i) => `${i+1}`);
+          const data = labels.map(() => 80 + Math.round(Math.random() * 60));
+          new Chart(ctx, {
+            type: 'line',
+            data: { labels, datasets: [{
+              label: '日次値', data,
+              borderColor: t('--color-series-1'),
+              backgroundColor: `color-mix(in oklch, ${t('--color-series-1')}, transparent 80%)`,
+              borderWidth: 2, tension: 0.3, pointRadius: 0, pointHoverRadius: 4, fill: true,
+            }]},
+            options: {
+              responsive: true, maintainAspectRatio: false,
+              plugins: { legend: { display: false } },
+              scales: {
+                x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+                y: { grid: { color: t('--color-border') }, beginAtZero: true },
+              },
+            },
+          });
+          const tbody = document.getElementById('chart-daily-table');
+          if (tbody) tbody.innerHTML = labels.map((l, i) => `<tr><td>Day ${l}</td><td class="num">${data[i]}</td></tr>`).join('');
+        }
+      }
+
+      if (typeof mermaid !== 'undefined') {
+        // Mermaid (v11) does NOT support OKLCH in themeVariables — pass hex.
+        const isDark = document.documentElement.classList.contains('is-dark');
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: 'base',
+          themeVariables: isDark ? {
+            primaryColor: '#262626', primaryTextColor: '#f5f5f5',
+            primaryBorderColor: '#4d4d4d', lineColor: '#a3a3a3',
+            secondaryColor: '#1f1f1f', tertiaryColor: '#1a1a1a',
+            fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-sans'),
+          } : {
+            primaryColor: '#f5f5f5', primaryTextColor: '#1a1a1a',
+            primaryBorderColor: '#cccccc', lineColor: '#666666',
+            secondaryColor: '#fafafa', tertiaryColor: '#ffffff',
+            fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-sans'),
+          },
+        });
+      }
+    });
+  </script>
+</body>
+</html>

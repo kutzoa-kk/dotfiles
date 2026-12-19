@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>伝わる報告の計画</title>
+<link rel="stylesheet" href="../../../dotdir/.claude/skills/html-plan/runtime/htmlplan.css">
+<script src="../../../dotdir/.claude/skills/html-plan/runtime/htmlplan.js" defer></script>
+<style data-mock-shared>
+  .chat { font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; color: #1c1b19; background: #fff; border: 1px solid #ddd8cc; border-radius: 10px; padding: 12px 14px; }
+  .chat .tool { color: #8a8578; font-size: 13px; }
+  .chat .reply { margin-top: 8px; }
+  .chat .mark { color: #8a8578; font-size: 13px; }
+</style>
+<body>
+
+<header>
+  <h1>伝わる報告（readable-report）の導入</h1>
+  <doc-changes new="8" changed="2"></doc-changes>
+  <details class="thread"><summary>なぜ · 3つの依頼</summary>
+    <doc-quote via="prompt" from="あなた">作業完了時や、レポート作成時、人間の判断が必要なときに、図や動画、HTMLを使うことを前提として、日本語についてはGemini（Neon）が校正するスキルを作りたい</doc-quote>
+    <doc-quote via="prompt" from="あなた">そもそもClaudeの日本語がおかしく、勝手に造語したりするので、理解が難しくなること</doc-quote>
+    <doc-quote via="prompt" from="あなた">１で進めつつ、レポートなどにも対応できるように設計してください</doc-quote>
+  </details>
+</header>
+
+<main>
+<doc-plan>
+
+<!-- ═════ 1 ═════ -->
+<doc-claim>
+  <p>あなたが読む返事は、Neon の点検を通ってから届く。</p>
+  <doc-mock frame="none" w="460" caption="下書きと点検はツールの行に折りたたまれ、返事として出るのは直した文だけである。"><template>
+<div class="chat">
+  <div class="tool" data-ref="draft">⏺ Write(…/scratchpad/reply.txt) … 折りたたみ</div>
+  <div class="tool" data-ref="check">⏺ Bash(neon-check.sh --kind chat …) … 指摘 3件</div>
+  <div class="reply" data-ref="reply">設定ファイルの読み込みを直しました。原因は、ファイルの場所を古い名前で探していたことです。</div>
+</div></template>
+    <doc-pin ref="check" anchor="r" title="約40秒かかる">Neon が、丁寧さの段階「中」で通じない箇所を返す。</doc-pin>
+    <doc-pin ref="reply" anchor="br" title="直した文">点検の後に文を足さない。</doc-pin>
+  </doc-mock>
+
+  <doc-claim>
+    <p>毎回読み込む決まりが、点検の手順を Claude に課す。</p>
+    <doc-code title="dotdir/.claude/rules/readable-report.md · 下書き" lang="markdown">
+<script type="text/plain">
+# 人が読む返事は、送る前に Neon に点検させる
+
+- 対象：人が直接読む会話の、ターンの最後の返事。
+- 対象外：1文で終わる返事、ツールを呼ぶ前の一言（1文に限る）、
+  サブエージェント・`claude -p`・Orca の作業者として動くとき。
+- 手順：下書きを作業用のフォルダのファイルに書く
+  → neon-check.sh --kind chat → 採る指摘を決めて1回だけ直す
+  → 直した文をそのまま返事にする。
+- Neon に送らない：個人情報、患者・被験者の情報、被験者ごとの生データ、
+  顧客の情報、秘密。迷ったら送らない。最後に「（外部の点検なし）」。
+  未発表の研究の結果（論文の数値）は送ってよい。
+- 失敗・時間切れ：直さずに送り、最後に「（Neon の点検に失敗したため未点検）」。
+- 報告・判断の依頼・計画の形は readable-report スキルに従う。
+</script>
+    </doc-code>
+    <doc-ask id="rollout">
+      <p>決まりを、すべての会話にすぐ効かせますか？</p>
+      <label><input type="radio" name="rollout" value="all" checked> すぐ全部の会話に効かせる <small>造語で読みにくいのは、どの会話でも同じ</small></label>
+      <label><input type="radio" name="rollout" value="pilot"> まず dotfiles の会話だけで1週間試す <small>待ち時間を先に体感できる</small></label>
+      <textarea name="rollout.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>点検スクリプトは、下書きとあなたの発言を Neon に渡し、指摘を返す。</p>
+    <doc-calls title="点検の流れ" caption="この流れの部品はすべて新しく作る。Neon は agy から呼び出し、空のフォルダで動かして手元のファイルを読ませない。">
+<script type="text/plain">
++ **neon-check.sh** --kind chat|doc --text F --user F   @ dotdir/.claude/skills/readable-report/scripts/neon-check.sh:1
++   **html-text.py** F                                  @ dotdir/.claude/skills/readable-report/scripts/html-text.py:1   -- .html のときだけ
++   prompt-chat.md / prompt-doc.md + reader.md          @ dotdir/.claude/skills/readable-report/references/prompt-chat.md:1
++   agy --print … --model "Gemini 4 Neon (Medium)" --sandbox
++   1行を足す ~/.claude/logs/neon-check/YYYY-MM.jsonl
+</script>
+    </doc-calls>
+    <doc-claim at="dotdir/.claude/skills/readable-report/scripts/neon-check.sh:1">
+      <p><b>neon-check.sh</b> · 点検スクリプトの本体</p>
+      <doc-code title="neon-check.sh · 下書き" lang="bash">
+<script type="text/plain">
+dir=$(mktemp -d)                      # 空のフォルダ。agy に手元を読ませない
+body=$(case "$text" in *.html) python3 -I "$here/html-text.py" "$text";; *) cat "$text";; esac)
+prompt="$(cat "$refs/prompt-$kind.md" "$refs/reader.md")
+## 利用者の発言
+$(cat "$user")
+## 本文
+$body"
+start=$(date +%s)
+out=$(cd "$dir" && timeout -k 5 "$limit" agy --print "$prompt" \
+      --model "$model" --sandbox 2>"$errlog") || status=fail
+log_line "$kind" "${#body}" "$(( $(date +%s) - start ))" "$status"
+[ "$status" = ok ] && printf '%s\n' "$out" || exit 1
+</script>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>点検には、あなたが知っている名前の一覧を添える。</p>
+    <doc-draft id="reader" label="スキルの中の references/reader.md（直してよい）">
+<script type="text/plain">
+読み手：医学研究者で、開発もする人。
+次の名前は知っているので、説明なしでも指摘しない：
+Claude、Claude Code、Codex、agy、Gemini、Neon、HTML、Markdown、git、GitHub、
+スキル、フック、MCP、自動モード、Orca、ECC、dotfiles、dotdir、settings.json、jsonl、
+Backlog、InvenTree。
+これ以外のスキル名・ファイル名・設定名・略語は知らない前提で読む。
+</script>
+    </doc-draft>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Neon に送らない返事と失敗した点検には、印が付く。</p>
+    <doc-mock frame="none" w="460" caption="点検に失敗したときは「（Neon の点検に失敗したため未点検）」が付く。"><template>
+<div class="chat">
+  <div class="reply">被験者 12 人分の歩行データを読み込み、欠けている値を確かめました。</div>
+  <div class="mark" data-ref="mark">（外部の点検なし）</div>
+</div></template>
+      <doc-pin ref="mark" anchor="r" title="自分で点検した印">被験者ごとの生データを含むので送らず、japanese-style-guide.md に照らして Claude が点検する。</doc-pin>
+    </doc-mock>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 2 ═════ -->
+<doc-claim>
+  <p>大きな報告と判断の依頼は HTML で届き、本文も点検を通る。</p>
+  <doc-mock frame="none" w="460" caption="会話に書くのは3行だけで、中身は HTML に置く。"><template>
+<div class="chat">
+  <div class="reply" data-ref="three">認証の作り直しを終えました（ファイル5つ）。<br>判断してほしいこと：古いログイン画面を消すかどうか。<br>報告：~/claude-reports/myapp/2026-12-20-認証の作り直し.html</div>
+</div></template>
+    <doc-pin ref="three" anchor="tr" title="3行も点検する">会話の返事として Neon に通す。</doc-pin>
+  </doc-mock>
+
+  <doc-claim>
+    <p>スキルが場面ごとに、返事・HTML・画面で選ぶ質問を使い分ける。</p>
+    <doc-code title="dotdir/.claude/skills/readable-report/SKILL.md · 下書きの一部" lang="markdown">
+<script type="text/plain">
+| 場面 | 形 |
+|---|---|
+| 質問への答え・小さな作業の完了 | 会話の返事 |
+| 完了の報告（ファイル3つ以上、または表・比較・図が要る） | HTML（html-report-generator、図は archify） |
+| 判断の依頼（選択肢2〜4個、数行で説明できる） | AskUserQuestion |
+| 判断の依頼（比べる項目が多い） | HTML。答えは会話で受け取る |
+| 複数ファイルにまたがる計画 | html-plan |
+| 何を作るかの設計 | design-doc |
+| 画面の操作の流れ | 画面の録画（ui-demo） |
+
+報告の HTML は ~/claude-reports/<リポジトリ名>/YYYY-MM-DD-<主題>.html に置き、open で開く。
+</script>
+    </doc-code>
+    <doc-ask id="hooks-in-skills">
+      <p>HTML を作る既存のスキルにも、点検の1行を足しますか？</p>
+      <label><input type="radio" name="skills" value="no" checked> 足さない <small>毎回読む決まりのファイルで足りる</small></label>
+      <label><input type="radio" name="skills" value="yes"> 足す <small>html-report-generator・html-plan・design-doc に1行ずつ</small></label>
+      <textarea name="hooks-in-skills.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>HTML は、本文と図の説明文だけを取り出して点検する。</p>
+    <doc-code title="html-text.py · 下書き" lang="py">
+<script type="text/plain">
+SKIP = {"script", "style", "nav", "pre", "button"}   # pre は Mermaid の図の中身
+BREAK = {"p", "li", "tr", "h1", "h2", "h3", "figcaption", "br"}
+
+class Text(HTMLParser):
+    def handle_starttag(self, tag, attrs):
+        if tag in SKIP: self.skip += 1
+        if tag in BREAK: self.out.append("\n")
+        if tag in ("td", "th"): self.out.append(" | ")
+    def handle_endtag(self, tag):
+        if tag in SKIP: self.skip -= 1
+    def handle_data(self, data):
+        if not self.skip: self.out.append(data)
+</script>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 3 ═════ -->
+<doc-claim>
+  <p>直した言い回しは記録し、2回目で japanese-style-guide.md に足す。</p>
+  <doc-schema id="fixes" lang="json" title="~/.claude/logs/neon-check/fixes.jsonl の1行">
+<script type="text/plain">
+{
+  "at": "2026-12-18T16:40:02+09:00",
+  "before": "造語の一覧を守って書く",   // Claude が書いた言い回し
+  "after": "（削った。存在しない一覧を指していた）",
+  "reason": "存在しない物を指す"        // Neon の指摘の要約
+}
+</script>
+  </doc-schema>
+  <doc-ask id="promote">
+    <p>japanese-style-guide.md に足す前に、毎回あなたに聞きますか？</p>
+    <label><input type="radio" name="promote" value="tell" checked> 聞かずに足し、足したことを返事で伝える <small>あとで消せる</small></label>
+    <label><input type="radio" name="promote" value="ask"> 足す前に毎回聞く <small>確認が1つ増える</small></label>
+    <textarea name="promote.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+  </doc-ask>
+</doc-claim>
+
+<!-- ═════ 4 ═════ -->
+<doc-claim>
+  <p>点検は、許可を求める画面を出さずに動く。</p>
+  <doc-code title="dotdir/.claude/settings.json と ~/.claude/settings.json の allow" lang="json">
+<script type="text/plain">
+"allow": [
+  "Edit(**)",
+  …
+  "mcp__plugin_ecc_playwright__browser_close",
+  "Bash(/Users/kkmac/.claude/skills/readable-report/scripts/neon-check.sh:*)"
+]
+</script>
+    <doc-pin line="5" tone="info" title="足す行">git で管理する dotdir 側と、いま動いている ~/.claude 側の両方に足す。</doc-pin>
+  </doc-code>
+
+  <doc-claim>
+    <p>自動モードの説明に、Gemini 4 Neon への送信を信頼すると書く。</p>
+    <doc-code title="~/.claude/settings.json の autoMode.environment に足す1行（稼働中のファイルだけ）" lang="json">
+<script type="text/plain">
+"**Trusted external proofreading**: agy (Antigravity CLI) with Gemini 4 Neon receives the text of Claude's own replies and reports for Japanese proofreading via ~/.claude/skills/readable-report/scripts/neon-check.sh. The user approved this on 2026-12-18. It excludes personal data, patient or participant data, per-participant raw data, customer data and secrets."
+</script>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ shared ═════ -->
+<doc-claim aux="shared">
+  <p>主張1と2の点検が共通に残す、1回ごとの記録。</p>
+  <doc-schema id="log" lang="json" title="~/.claude/logs/neon-check/YYYY-MM.jsonl の1行">
+<script type="text/plain">
+{
+  "at": "2026-12-18T15:02:11+09:00",
+  "kind": "chat",        // chat か doc
+  "chars": 612,          // 送った本文の字数。本文そのものは残さない
+  "sec": 41,
+  "flags": 3,            // 指摘の数
+  "status": "ok"         // ok か fail
+}
+</script>
+  </doc-schema>
+</doc-claim>
+
+<!-- ═════ scope ═════ -->
+<doc-claim aux="scope">
+  <p>変えないもの。</p>
+  <ul>
+    <li>Codex と agy の返事（この決まりは Claude Code だけ）</li>
+    <li>フックでの強制（点検を忘れた回数を数えてから決める）</li>
+    <li>HTML・図・計画・設計書を作る既存のスキルの手順（決定2で「足す」を選んだときの1行を除く）</li>
+    <li>日本語を点検・推敲する既存のスキル（japanese-output-review、humanize-ja）とエージェント（jp-doc-reviewer）の役割</li>
+    <li>Codex とのスキルの共有（Claude Code だけで使う）</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body>
+</html>

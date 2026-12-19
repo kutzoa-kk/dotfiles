@@ -200,6 +200,9 @@ Before reporting completion:
    wired to the JS init code at the bottom of the file.
 4. Print preview test if the user is going to PDF it: confirm `@media print` styles
    don't break (sidebar hidden, content reflows).
+5. Claude Code only (Codex and agy skip this step): run the readable-report document check on the finished file
+   (`/Users/kkmac/.claude/skills/readable-report/scripts/neon-check.sh --kind doc --text <file> --user <request>`)
+   and fix what it flags, up to two rounds.
 
 ## Optional scaffolder
 

@@ -142,6 +142,8 @@ dotdir/.codex/config.toml
 # anthropics/claude-plugins-community の html-plan を日本語化した写し（UPSTREAM.md）
 !/dotdir/.claude/skills/html-plan/
 !/dotdir/.claude/skills/html-plan/**
+!/dotdir/.claude/skills/readable-report/
+!/dotdir/.claude/skills/readable-report/**
 
 ## dotdir/.codex — 共通指示・README・選択したスキルを追跡（config.toml は機械固有の稼働設定）
 !/dotdir/.codex/
