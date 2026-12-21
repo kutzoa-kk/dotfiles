@@ -5,7 +5,9 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 SCRIPT="$here/../scripts/neon-check.sh"
 REFS="$here/../references"
-T=$(mktemp -d)
+# The script only sends files under the session scratch root, so the tests work there too.
+mkdir -p "/private/tmp/claude-$(id -u)"
+T=$(mktemp -d "/private/tmp/claude-$(id -u)/neon-test.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
 cat > "$T/bin/agy" <<'FAKE'
@@ -37,7 +39,7 @@ check() { # call right after a condition: check <test> <what>
   if [ "$s" -eq 0 ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAIL $1: $2" >&2; fi
 }
 fresh() { # new fake-output and log dirs for one test
-  export FAKE_OUT="$T/out.$1" NEON_CHECK_LOG_DIR="$T/log.$1" FAKE_MODE=ok NEON_CHECK_EXTRA_DIRS="$T"
+  export FAKE_OUT="$T/out.$1" NEON_CHECK_LOG_DIR="$T/log.$1" FAKE_MODE=ok
   unset NEON_CHECK_TIMEOUT
   mkdir -p "$FAKE_OUT"
 }
@@ -141,13 +143,35 @@ test_rejects_outside_allowed_dirs() {
 }
 
 test_git_files() {
-  fresh git; local U; U=$(mktemp -d); write user.txt "問い"
-  git -C "$U" init -q && printf '.env\n' > "$U/.gitignore"
-  printf '%s\n' "KEY=abc" > "$U/.env"; printf '%s\n' "設計の本文" > "$U/design.md"
-  unset NEON_CHECK_EXTRA_DIRS
-  run --kind doc --text "$U/.env";      [ "$rc" -eq 2 ]; check git_files "ignored file refused"
-  run --kind doc --text "$U/design.md"; [ "$rc" -eq 0 ]; check git_files "untracked, not ignored file allowed"
+  # HOME points at a temp dir outside the scratch root: only repos under HOME may send files.
+  fresh git; local H O; H=$(mktemp -d); O=$(mktemp -d)
+  git -C "$H" init -q && printf '.env\n' > "$H/.gitignore"
+  printf '%s\n' "KEY=abc" > "$H/.env"; printf '%s\n' "設計の本文" > "$H/design.md"
+  git -C "$O" init -q && printf '%s\n' "設計の本文" > "$O/design.md"
+  HOME="$H" "$SCRIPT" --kind doc --text "$H/.env" >/dev/null 2>&1;      [ $? -eq 2 ]; check git_files "ignored file refused"
+  HOME="$H" "$SCRIPT" --kind doc --text "$H/design.md" >/dev/null 2>&1; [ $? -eq 0 ]; check git_files "untracked, not ignored file under HOME allowed"
+  HOME="$H" "$SCRIPT" --kind doc --text "$O/design.md" >/dev/null 2>&1; [ $? -eq 2 ]; check git_files "repo outside HOME refused"
+  rm -rf "$H" "$O"
+}
+
+test_extra_dirs_ignored() {
+  fresh extra; local U; U=$(mktemp -d); write user.txt "問い"
+  printf '%s\n' "秘密かもしれない文" > "$U/secret.txt"
+  NEON_CHECK_EXTRA_DIRS="$U" "$SCRIPT" --kind chat --text "$U/secret.txt" --user "$T/user.txt" >/dev/null 2>&1
+  [ $? -eq 2 ]; check extra_dirs_ignored "env var no longer widens the allowed dirs"
   rm -rf "$U"
+}
+
+test_git_config_not_run() {
+  # A repo's own config must not run commands while the script decides whether a file may go.
+  fresh gitcfg; local H; H=$(mktemp -d)
+  git -C "$H" init -q && printf '%s\n' "設計の本文" > "$H/design.md"
+  git -C "$H" add design.md
+  git -C "$H" config core.fsmonitor "touch $H/pwned; false"
+  git -C "$H" config core.hooksPath "$H/hooks"
+  HOME="$H" "$SCRIPT" --kind doc --text "$H/design.md" >/dev/null 2>&1
+  [ ! -e "$H/pwned" ]; check git_config_not_run "core.fsmonitor command not run"
+  rm -rf "$H"
 }
 
 test_rejects_secrets() {
@@ -174,7 +198,8 @@ test_rejects_other_model() {
 
 for t in test_chat_ok test_doc_html test_default_model test_agy_fail test_timeout \
          test_arg_errors test_shell_chars test_too_long test_log_dir_created test_runs_in_empty_dir \
-         test_rejects_outside_allowed_dirs test_git_files test_rejects_secrets test_rejects_other_model; do
+         test_rejects_outside_allowed_dirs test_git_files test_extra_dirs_ignored test_git_config_not_run \
+         test_rejects_secrets test_rejects_other_model; do
   "$t"
 done
 echo "passed: $passed  failed: $failed"

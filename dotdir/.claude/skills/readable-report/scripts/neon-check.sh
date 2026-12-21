@@ -48,23 +48,27 @@ esac
 
 # This script runs without a permission prompt and sends text to Google, so only files written
 # for the check may go: the session scratchpads, the report folder, and files in a git work tree
-# that .gitignore does not exclude. NEON_CHECK_EXTRA_DIRS (colon-separated) is for the tests.
+# under $HOME that .gitignore does not exclude. git runs with the repo's command-running settings
+# turned off, because a repo's own config could otherwise run a command here without a prompt.
 realpath_of() { python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
-allowed_file() {
-  local real dir extra
-  real=$(realpath_of "$1") || return 1
-  case "$real" in
-    "/private/tmp/claude-$(id -u)/"* | "$(realpath_of "$HOME")/claude-reports/"*) return 0 ;;
-  esac
-  while IFS= read -r extra; do
-    [ -n "$extra" ] || continue
-    case "$real" in "$(realpath_of "$extra")/"*) return 0 ;; esac
-  done < <(printf '%s\n' "${NEON_CHECK_EXTRA_DIRS:-}" | tr ':' '\n')
-  dir=$(dirname "$real")
-  git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1 || return 1
-  ! git -C "$dir" check-ignore -q "$real"
+safe_git() {
+  GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null \
+    -c core.untrackedCache=false "$@"
 }
-allowed_file "$text" || usage "このファイルは外部に送れません（作業用のフォルダ・~/claude-reports・git で管理するファイルだけ）: $text"
+allowed_file() {
+  local real home dir
+  real=$(realpath_of "$1") || return 1
+  home=$(realpath_of "$HOME")
+  case "$real" in
+    "/private/tmp/claude-$(id -u)/"* | "$home/claude-reports/"*) return 0 ;;
+    "$home/"*) ;;
+    *) return 1 ;;
+  esac
+  dir=$(dirname "$real")
+  safe_git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1 || return 1
+  ! safe_git -C "$dir" check-ignore -q "$real"
+}
+allowed_file "$text" || usage "このファイルは外部に送れません（作業用のフォルダ・~/claude-reports・ホームの下の git で管理するファイルだけ）: $text"
 [ -z "$user" ] || allowed_file "$user" || usage "このファイルは外部に送れません: $user"
 
 case "$text" in
