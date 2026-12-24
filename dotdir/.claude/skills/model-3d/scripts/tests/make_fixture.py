@@ -14,6 +14,7 @@ DEFAULTS = {
     "moves": {},          # 動きの名前と秒数
     "move_bones": {},     # 動きの名前と、動かす骨の番号（既定はいちばん上）
     "bone_scale": 1.0,    # 骨の長さ。体つきの違うキャラを作る
+    "webp": False,        # WebP の画像を貼る
     "loose": False,       # 骨に結び付かない頂点を混ぜる
     "influences": 1,      # 全部の頂点に結び付ける骨の数
     "cuts": 6,            # 面の細かさ
@@ -23,7 +24,16 @@ DEFAULTS = {
 BONES = 6
 
 
-def add_body(cuts):
+def add_picture(material):
+    image = bpy.data.images.new("skin", 64, 64)
+    image.generated_type = "COLOR_GRID"
+    nodes = material.node_tree.nodes
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.image = image
+    material.node_tree.links.new(texture.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+
+
+def add_body(cuts, webp):
     bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 0.5))
     body = bpy.context.object
     body.scale = (0.4, 0.4, 2)
@@ -33,6 +43,8 @@ def add_body(cuts):
     bpy.ops.object.mode_set(mode="OBJECT")
     material = bpy.data.materials.new("body")
     material.use_nodes = True
+    if webp:
+        add_picture(material)
     body.data.materials.append(material)
     return body
 
@@ -106,7 +118,7 @@ def main():
     if options["empty"]:
         bpy.ops.object.empty_add()
     else:
-        root = body = add_body(options["cuts"])
+        root = body = add_body(options["cuts"], options["webp"])
         if options["skin"]:
             root = add_bones(options["bone_scale"])
             bind(body, root, options["influences"], options["loose"])
@@ -114,7 +126,8 @@ def main():
                 add_move(root, name, seconds, options["move_bones"].get(name, BONES - 1))
         root.location = options["offset"]
     bpy.ops.export_scene.gltf(
-        filepath=path, export_animation_mode="NLA_TRACKS", export_all_influences=True)
+        filepath=path, export_animation_mode="NLA_TRACKS", export_all_influences=True,
+        export_image_format="WEBP" if options["webp"] else "AUTO")
     if options["move_bones"]:
         keep_only_moving_bones(path, options["move_bones"])
 

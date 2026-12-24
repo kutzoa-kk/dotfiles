@@ -55,7 +55,7 @@
 | `references/mechanical.md` | 機械系の手順、点検表、書き出し | 同上 |
 | `references/fits.md` | プリンタ・材料ごとのすき間の表。値ごとに「初期値」か「実測」かと日付を書く | 同上 |
 | `scripts/finish-model.sh` | Blender を画面なしで起動して `finish.py` を呼び、書き出した USDZ を `usdchecker --arkit` と `check_usdz.swift` に渡す | 同上 |
-| `scripts/finish.py` | GLB の読み込み、動きごとに分かれた GLB の統合（`--move 名前=GLB`。骨が合わなければ止める）、向き・大きさ・原点の調整、点検、4方向の画像、USDZ 書き出し、記録 | 同上 |
+| `scripts/finish.py` | GLB の読み込み、動きごとに分かれた GLB の統合（`--move 名前=GLB`。骨が合わなければ止める）、WebP の画像を PNG に変換、向き・大きさ・原点の調整、点検、4方向の画像、USDZ 書き出し、記録 | 同上 |
 | `scripts/check_usdz.swift` | USDZ を RealityKit で読み込み、外形・上向き・原点、動きの有無と長さ、骨の名前の一覧を返す | 同上 |
 | `scripts/tests/` | Blender で作った小さな骨付きモデルを使うテスト | 同上 |
 | AssetFurnace | 絵、3D化、面減らし、骨入れ、動き | `~/.local/share/assetfurnace/`（git の外） |
@@ -134,7 +134,7 @@
 3. AssetFurnace を入れる。Claude は導入スクリプトを保存して読み、実行は本人が行う（この環境では Claude からの `bash` の実行を禁止しているため）。
 4. AI の重みを、容量を示して本人の了解を得てから取得する。Pixal3D 8.4GB、FLUX.2 klein 約8.9GB、骨入れの AI 約1.6GB。
 5. MCP を Claude Code と Codex に登録する。
-6. キャラ1体を最後まで通し、AssetFurnace の実際の GLB でも骨と動きが残ること、iOS のシミュレーターで動くことを確かめる。
+6. **キャラ1体の試作（済み、2026-12-24）**：剣士を最後まで通し、AssetFurnace の実際の GLB でも骨と動きが残ること、iOS 27.3 のシミュレーターで5つの動きを切り替えて再生できることを確かめた。
 7. SolidCraft で試験片を作り、印刷用のファイルまで通す。
 8. `SKILL.md` と資料を仕上げ、Codex と共有する。
 
@@ -151,6 +151,5 @@
 
 ## 未決事項
 
-- AssetFurnace の実際の GLB での動作（未確認。導入の順番の6で確かめる）。確認済みは、Blender 4.3.2 で作った骨付きの小さなモデルで、別ファイルの動きを本体が iOS 27.3 のシミュレーターの画面で再生し、本体の位置と大きさも変わらないこと（2026-12-24）。
-- M4 Max での所要時間（未確認）。配布元の実測は M5・32GB で3D化が約6分。
+- iPhone の実機での表示と速さ（未確認）。
 - agy から使うときの MCP の登録方法（未確認）。最初の版は Claude Code と Codex を対象にする。

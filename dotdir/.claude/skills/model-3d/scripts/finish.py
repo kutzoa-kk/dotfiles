@@ -35,6 +35,8 @@ USD_OPTIONS = {
     "export_global_forward_selection": "NEGATIVE_Z", "export_global_up_selection": "Y",
 }
 
+USDZ_PICTURES = ("PNG", "JPEG")
+
 
 class Failure(Exception):
     """人に理由を伝えて止める失敗。"""
@@ -120,6 +122,21 @@ def load(path):
     if len(rigs) > 1:
         raise Failure(f"骨の組が {len(rigs)} つあります。1つの GLB にキャラは1体だけにしてください")
     return meshes, rigs[0] if rigs else None
+
+
+def pictures_to_png():
+    """USDZ に入れられない形式（WebP など）の画像を PNG に替える。"""
+    for old in [i for i in bpy.data.images if i.type == "IMAGE" and i.file_format not in USDZ_PICTURES]:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / f"{Path(old.name).stem}.png"
+            old.file_format = "PNG"
+            old.save(filepath=str(path))
+            new = bpy.data.images.load(str(path))
+            new.pack()
+        new.colorspace_settings.name = old.colorspace_settings.name
+        new.alpha_mode = old.alpha_mode
+        old.user_remap(new)
+        bpy.data.images.remove(old)
 
 
 def take_moves(rig):
@@ -280,7 +297,8 @@ def render_views(folder, size):
 
 
 def export_usdz(path, animated):
-    bpy.ops.wm.usd_export(filepath=str(path), export_animation=animated, **USD_OPTIONS)
+    bpy.ops.wm.usd_export(filepath=str(path), export_animation=animated,
+                          export_materials=not animated, **USD_OPTIONS)  # 動きのファイルは画面に出さない
     if not path.is_file():
         raise Failure(f"USDZ を書き出せませんでした：{path.name}")
 
@@ -377,6 +395,7 @@ def run(args, work):
     target = args.out_dir / args.name
     refuse_overwrite(target, [f"{args.name}{s}" for s in (".usdz", ".blend", ".json")] + ["preview"], args.force)
     meshes, rig = load(args.glb)
+    pictures_to_png()
     moves = collect_moves(rig, args.move, args.moves)
     refuse_overwrite(target, [f"{args.name}-{m}.usdz" for m in moves], args.force)
     size = normalize(meshes, args.name, args.height or (DEFAULT_HEIGHT if args.kind == "character" else None))

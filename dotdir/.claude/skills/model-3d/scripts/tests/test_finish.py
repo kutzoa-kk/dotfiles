@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,18 @@ def test_character_keeps_bones_and_each_move(tmp_path):
     assert got["size_m"][1] == pytest.approx(1.7, rel=0.01)
     assert got["licenses"] == ["MIT"] and got["warnings"] == []
     assert got["engine"] is None
+
+
+def test_webp_becomes_png_and_only_in_the_body(tmp_path):
+    glb = make_fixture(tmp_path, moves={"walk": 0.5}, webp=True)
+    assert b"image/webp" in glb.read_bytes()
+    result = finish(tmp_path, glb)
+    assert result.returncode == 0, result.stderr
+    def pictures(name):
+        with zipfile.ZipFile(tmp_path / "out/hero" / name) as file:
+            return [Path(n).suffix for n in file.namelist() if n.startswith("textures/")]
+    assert pictures("hero.usdz") == [".png"]
+    assert pictures("hero-walk.usdz") == []  # 動きのファイルは画面に出さないので、画像は要らない
 
 
 def test_selected_moves_only(tmp_path):

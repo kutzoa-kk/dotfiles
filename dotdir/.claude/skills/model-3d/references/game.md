@@ -5,7 +5,7 @@
 1. 使い道・見た目・動き・大きさを依頼から読み取る。動きの指定が無ければ、待機・歩く・走る・ジャンプ・パンチの5つにする。二足の人型でないもの（動物、乗り物など）は、骨と動きを付けられないと先に伝える。
 2. 箱・柵・看板のような単純な形は、AssetFurnace を使わず、Blender の Python で作って GLB に書き出し、5 へ進む。
 3. 絵を作る（下の「絵の指示文」）。本人が絵を渡したら、それを使う。**ここで止まり、本人に選んでもらう。**「任せる」と言われていれば止めない。
-4. AssetFurnace で3D化・面減らし・骨・動きを付け、`model_info` で GLB の場所を得る。動きは1つずつ別の GLB になる。基本の5つの名前は `idle`・`walk`・`run_b`・`jump`・`punch`（ほかは `list_moves`）。人型なのに骨入れの判定に落ちたら、姿勢を直した絵で1回だけやり直す。だめなら骨なしで渡し、そう伝える。
+4. AssetFurnace で3D化・面減らし・骨・動きを付け、`model_info` で GLB の場所を得る。動きは1つずつ別の GLB になる。基本の5つの名前は `idle`・`walk`・`run_b`・`jump`・`punch`（ほかは `list_moves`）。ジャンプとパンチは `advanced: {"in_place": true}` を付ける。付けないと、動きの途中で位置がずれる。人型なのに骨入れの判定に落ちたら、姿勢を直した絵で1回だけやり直す。だめなら骨なしで渡し、そう伝える。
 5. 仕上げて点検する。
 
    ```bash
@@ -26,6 +26,12 @@
 
 例：`Full body front view of a young knight, chunky stylized game character, blue steel armor, short brown hair, standing in A-pose with arms 45 degrees away from the body, open hands, no weapon, soft even lighting, plain light gray background`
 
+## かかる時間（この Mac で実測、2026-12-24）
+
+絵 1枚 約75秒、3D化から骨と最初の動きまで 約6分、動きの追加は1つ1分以内、仕上げと点検 約10秒。`run_status` は最大50秒待つので、終わるまで裏で繰り返す。
+
+残りやすい崩れ：開いた手のままパンチする（指を握る動きは無い）、鎧のすそや腕に小さな黒い点が出る、「走る」（`run_b`）は小走りに見える（全力で走るなら `sprint`）。動きの途中は `preview` に `move` を付けて見る。
+
 ## できるファイル
 
 保存先は、作業中のプロジェクトの `GameModels/<名前>/`。
@@ -33,7 +39,7 @@
 | ファイル | 用途 |
 |---|---|
 | `<名前>.usdz` | 本体。アプリに入れる |
-| `<名前>-<動き>.usdz` | 動きの供給元。アプリに入れるが、画面には出さない |
+| `<名前>-<動き>.usdz` | 動きの供給元。アプリに入れるが、画面には出さない（画像は入っていない） |
 | `<名前>.blend`、`<名前>.json`、`preview/` | 編集用、記録、画像。アプリに入れない |
 
 点検に落ちたら何も保存しない。三角形（キャラ 20,000・素材 5,000）とテクスチャ（2048・1024）の超過だけは「注意」にとどめる。
@@ -52,6 +58,7 @@ if let clip = walk.availableAnimations.first {
 ```
 
 - 動きは、読み込んだいちばん外側の `Entity` 同士で受け渡す。`position` と `scale` は、再生しても変わらない（iOS 27.3 のシミュレーターで確認、2026-12-24）。
+- ジャンプやパンチのように1回で終わる動きは、`repeat()` を付けずに `clip` を渡す。
 - 正面は +Z、足元の中心が原点、単位はメートル。
 - `availableAnimations` の件数は、動きの数と一致しない。先頭の1つを使う。
 
@@ -67,6 +74,8 @@ if let clip = walk.availableAnimations.first {
 AssetFurnace は `~/.local/share/assetfurnace/` に `v0.7.0`（コミット `cb3d717`）を置く。
 
 - 導入と更新：`install.sh` を保存して読み、本人が `I3D_NO_USAGE=1 DO_NOT_TRACK=1 I3D_NO_NOTICES=1 I3D_NO_UPDATE_CHECK=1` を付けて `--ref v0.7.0 --no-start --dir ~/.local/share/assetfurnace` で実行する。版を上げるときも、先に中身を読む。
+- Pixal3D は Mac の中で組み立てるので、先に `cmake`・`ninja`・Metal Toolchain が要る。本人に `brew install cmake ninja && xcodebuild -downloadComponent MetalToolchain` を頼む。
+- AI の準備は同時に1つしか動かない。絵や3Dを作っている間も始められない。
 - MCP の登録にも同じ4つの変数を入れる。入れないと利用状況が送られる。
 - AI のダウンロード（`install_backend`）は、容量を示して本人の了解を得てから行う。
 - 追加機能（add-on）は入れない。ほかの人のプログラムが動くため。
