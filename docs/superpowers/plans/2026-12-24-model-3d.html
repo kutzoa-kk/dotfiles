@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>3Dモデルを作る model-3d スキル</title>
+<link rel="stylesheet" href="../../../dotdir/.claude/skills/html-plan/runtime/htmlplan.css">
+<script src="../../../dotdir/.claude/skills/html-plan/runtime/htmlplan.js" defer></script>
+<body>
+<header>
+  <h1>3Dモデルを作る model-3d スキル</h1>
+  <doc-changes new="9" changed="1"></doc-changes>
+  <details class="thread"><summary>なぜ作るか · 依頼 2件</summary>
+    <doc-quote via="prompt" from="本人">3dモデルスキルを作成します ゲームキャラやゲームの素材はBlendarをメインで使い、機械系（キーボードや３Dプリントパーツ）はSolidcraftを使います</doc-quote>
+    <doc-quote via="prompt" from="本人">画像から3Dを作るAIも下地に使う形で進めてください</doc-quote>
+  </details>
+</header>
+<main>
+<doc-plan>
+
+<doc-claim>
+  <p>日本語で頼むと、iOS ゲームで動くキャラのファイルができる。</p>
+  <doc-mock frame="terminal" title="Claude Code（できあがりの例）" w="480"><template><span class="dim">></span> 剣士のキャラを作って。歩く動きとパンチも
+
+<span class="g">✓</span> 点検に合格しました
+  本体   GameModels/kenshi/<b>kenshi.usdz</b>
+  動き   GameModels/kenshi/<b>kenshi-walk.usdz</b>
+         GameModels/kenshi/<b>kenshi-punch.usdz</b>
+  編集用 GameModels/kenshi/kenshi.blend
+<span class="y">注意</span> 右手の指が2本くっついています</template></doc-mock>
+  <doc-ask id="first">
+    <p>最初に試作するキャラは、どれにしますか？</p>
+    <label><input type="radio" name="first" value="sample" checked> 見本の剣士 <small>絵も AI が作り、全部の工程を試せる</small></label>
+    <label><input type="radio" name="first" value="mine"> 手元の絵のキャラ <small>絵のファイルの場所を下に書く</small></label>
+    <textarea name="first.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+  </doc-ask>
+
+  <doc-claim>
+    <p>Claude は絵ができたら止まり、本人が選んでから3Dにする。</p>
+    <doc-mock frame="terminal" title="絵ができたとき（例）" w="480"><template>絵が3枚できました。3Dにするのはどれですか？
+  1  赤いマントの剣士
+  2  青い鎧の剣士
+  3  軽装の剣士
+<span class="dim">3Dにするには時間がかかるため、ここで止めています</span></template></doc-mock>
+  </doc-claim>
+
+  <doc-claim>
+    <p>無料ソフト AssetFurnace が下地を作り、Blender が仕上げる。</p>
+    <doc-calls title="キャラを作る流れ" caption="AssetFurnace は、絵・3D化・骨・動きを Mac の中で作る無料のソフトである。">
+<script type="text/plain">
++ **SKILL.md** がゲーム用と判定する
++   AssetFurnace create      -- 絵を作る
++   本人が絵を選ぶ
++   AssetFurnace continue_asset   -- 3D化、面減らし、骨、動き
++   **finish-model.sh**
++     Blender で **finish.py** を実行   -- 向きと大きさを直し、USDZ に書き出す
++     usdchecker --arkit     -- Apple の形式の点検
++     **check_usdz.swift**   -- RealityKit で読み込んで測る
++   Claude が4方向の画像を見る   -- やり直しは2回まで
+</script>
+    </doc-calls>
+  </doc-claim>
+
+  <doc-claim>
+    <p>動きは1つずつ別のファイルにし、本体がそれを再生する。</p>
+    <doc-code title="ゲーム側の使い方 · sketch" lang="swift">
+<script type="text/plain">
+let body = try await Entity(named: "kenshi")
+let walk = try await Entity(named: "kenshi-walk")
+// 動きのファイルは画面に出さず、動きだけを借りる
+if let move = walk.availableAnimations.first {
+    body.playAnimation(move.repeat())
+}
+</script>
+    </doc-code>
+    <doc-ask id="moves">
+      <p>動きの指定が無いとき、どの動きを付けますか？</p>
+      <label><input type="radio" name="moves" value="basic" checked> 基本の5つ <small>待機、歩く、走る、ジャンプ、パンチ</small></label>
+      <label><input type="radio" name="moves" value="min"> 待機と歩くの2つ <small>早くできる。残りは頼まれたら足す</small></label>
+      <label><input type="radio" name="moves" value="ask"> 毎回たずねる</label>
+      <textarea name="moves.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+    </doc-ask>
+    <doc-note tone="warn"><strong>未確認</strong> 別のファイルの動きを本体で再生できるかは、最初の作業で試す。できなければ、動きごとにモデルを差し替える形に変える。</doc-note>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim>
+  <p>点検に落ちたモデルを、スキルは合格として渡さない。</p>
+  <doc-mock frame="terminal" title="点検に落ちたとき（例）" w="480"><template><span class="r">失敗</span> kenshi は点検に落ちました
+  <span class="r">✗</span> 骨に結び付いていない頂点が 42 個あります
+  <span class="g">✓</span> 向き・大きさ・原点
+  <span class="g">✓</span> Apple の形式の点検（usdchecker）
+  <span class="y">!</span> 三角形 23,400 個（目安 20,000 個）</template></doc-mock>
+
+  <doc-claim>
+    <p>点検の結果と、使った AI の利用条件を、モデルごとに記録する。</p>
+    <doc-schema id="record" lang="json" title="kenshi.json（値は例）" caption="取れない項目は null にする。">
+<script type="text/plain">
+{
+  "source": {"image": "kenshi.png", "glb": "kenshi.glb"},
+  "engine": "pixal3d",
+  "seed": 1,
+  "triangles": 18200,
+  "texture_px": 2048,
+  "bones": 52,
+  "moves": ["idle", "walk"],
+  "size_m": [0.9, 1.7, 0.5],
+  "licenses": ["MIT", "Apache-2.0"],
+  "warnings": [],
+  "created_at": "2026-12-24T20:00:00+09:00"
+}
+</script>
+    </doc-schema>
+  </doc-claim>
+
+  <doc-claim>
+    <p>テストは、壊れたモデルを点検が見つけることも確かめる。</p>
+    <doc-code title="test_finish.py · sketch" lang="py">
+<script type="text/plain">
+def test_rejects_vertices_without_bones(tmp_path):
+    glb = make_fixture(tmp_path, loose_vertices=True)
+    result = run_finish(glb, "--name", "hero")
+    assert result.returncode != 0
+    assert "骨に結び付いていない" in result.stderr
+
+def test_keeps_bones_and_move_length(tmp_path):
+    glb = make_fixture(tmp_path, moves={"walk": 1.0})
+    report = finish_and_check(glb)
+    assert report["moves"]["walk"]["joints"] == report["body"]["joints"]
+</script>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>最初のキャラは、iOS の画面で動くところまで確かめる。</p>
+    <doc-mock frame="none" w="300"><template>
+<div style="font:14px/1.4 -apple-system,sans-serif;background:#eef2f5;color:#1c1b19;border:1px solid #cfd6dc;border-radius:22px;padding:18px;text-align:center">
+  <div style="height:150px;display:flex;align-items:center;justify-content:center;border:1px dashed #9aa7b2;border-radius:12px;color:#56626d">kenshi.usdz を表示</div>
+  <div style="display:flex;gap:8px;justify-content:center;margin-top:12px"><span style="background:#1c1b19;color:#fff;border-radius:8px;padding:6px 12px">歩く</span><span style="background:#fff;border:1px solid #cfd6dc;border-radius:8px;padding:6px 12px">パンチ</span></div>
+</div></template></doc-mock>
+    <doc-ask id="ios">
+      <p>iOS での動作は、どこで確かめますか？</p>
+      <label><input type="radio" name="ios" value="sim" checked> この Mac のシミュレーター <small>試験用アプリは確認が済めば残さない</small></label>
+      <label><input type="radio" name="ios" value="device"> 本人の iPhone でも確かめる <small>接続と許可の操作をお願いする</small></label>
+      <label><input type="radio" name="ios" value="game"> 作成中のゲームに入れて確かめる <small>プロジェクトの場所を下に書く</small></label>
+      <textarea name="ios.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+    </doc-ask>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim>
+  <p>機械部品を頼むと、寸法を点検した印刷用ファイルができる。</p>
+  <doc-mock frame="terminal" title="キーボードのケースを頼んだとき（例）" w="480"><template>項目              期待値     実測値    合否
+スイッチ穴の幅    14.00 mm   14.00 mm  <span class="g">合格</span>
+スイッチの間隔    19.05 mm   19.05 mm  <span class="g">合格</span>
+いちばん薄い壁    1.20 mm以上 1.60 mm  <span class="g">合格</span>
+部品の重なり      0          0         <span class="g">合格</span>
+
+印刷用  case.3mf     編集用  case.sc
+<span class="y">注意</span> はめ合いのすき間 0.2 mm は、まだ試していない初期値です</template></doc-mock>
+
+  <doc-claim>
+    <p>Claude は在庫を調べて点検表を書き、それから形を作る。</p>
+    <doc-calls title="機械部品を作る流れ" caption="寸法が分からない相手の部品は、推測せずに本人へ聞く。">
+<script type="text/plain">
++ **SKILL.md** が実物用と判定する
++   inventree スキル          -- ネジやスイッチの手持ちを調べる
++   点検表に期待値を書く
++   SolidCraft skill_reference   -- 付属の説明を読む
++   SolidCraft run_script     -- 寸法を変数にして形を作る
++   SolidCraft measure        -- 1つでも外れたら直し、全部測り直す
++   3MF・STEP・.sc を書き出す
+</script>
+    </doc-calls>
+  </doc-claim>
+
+  <doc-claim>
+    <p>はめ合いのすき間は、試験片で測った値に置き換える。</p>
+    <doc-code title="references/fits.md · sketch" lang="md">
+<script type="text/plain">
+| プリンタ | 材料 | はめ合い | すき間（直径の差） | 根拠 | 日付 |
+|---|---|---|---|---|---|
+| Voron 2.4 | ABS | 固定 | 0.2 mm | 初期値 | 2026-12-24 |
+| Voron 2.4 | ABS | 動く | 0.3 mm | 初期値 | 2026-12-24 |
+</script>
+    </doc-code>
+    <doc-ask id="material">
+      <p>最初の試験片は、どの材料で印刷しますか？</p>
+      <div class="opts-row">
+        <label><input type="radio" name="material" value="abs" checked> ABS</label>
+        <label><input type="radio" name="material" value="pla"> PLA</label>
+        <label><input type="radio" name="material" value="both"> 両方</label>
+      </div>
+      <textarea name="material.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+    </doc-ask>
+    <doc-note tone="info">印刷と測定は本人が行う。測定の前でも、スキルは初期値で部品を作れる。</doc-note>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim>
+  <p>導入と約19GBのダウンロードは、本人が了解してから始まる。</p>
+  <doc-mock frame="terminal" title="本人が実行するコマンド（案）" w="480"><template><span class="dim"># install.sh は AssetFurnace の導入スクリプト
+# Claude が先に中身を読んで確かめる
+# I3D_ などの設定は、利用状況の送信を切る</span>
+<span class="dim">$</span> I3D_NO_USAGE=1 DO_NOT_TRACK=1 \
+  I3D_NO_NOTICES=1 I3D_NO_UPDATE_CHECK=1 \
+  bash install.sh --ref v0.7.0 --no-start \
+  --dir ~/.local/share/assetfurnace
+
+<span class="dim"># そのあと、了解を得て AI を取得する</span>
+3D化    Pixal3D         8.4 GB
+絵      FLUX.2 klein    約 8.9 GB
+骨入れ  SkinTokens      約 1.6 GB</template></doc-mock>
+
+  <doc-claim>
+    <p>Claude Code と Codex は、利用状況を送らない設定で AssetFurnace を使う。</p>
+    <doc-code title="Codex の config.toml に足す設定 · sketch" lang="toml" caption="Claude Code には、同じ内容を claude mcp add で登録する。">
+<script type="text/plain">
+[mcp_servers.assetfurnace]
+command = "/Users/kkmac/.local/share/assetfurnace/lab"
+args = ["mcp"]
+
+[mcp_servers.assetfurnace.env]
+I3D_NO_USAGE = "1"
+DO_NOT_TRACK = "1"
+I3D_NO_NOTICES = "1"
+I3D_NO_UPDATE_CHECK = "1"
+</script>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim aux="shared">
+  <p>スキルは1つのフォルダにまとめ、AI とモデルは git に入れない。</p>
+  <doc-tree caption="新規9ファイルと、.gitignore の変更1つ。">
+<script type="text/plain">
+~ .gitignore                      # model-3d を git に残す2行を足す
+dotdir/.claude/skills/
+  + model-3d/
+    + SKILL.md                    # ゲーム用か実物用かを振り分ける
+    + references/
+      + game.md                   # ゲーム用の手順
+      + mechanical.md             # 機械部品の手順
+      + fits.md                   # すき間の表
+    + scripts/
+      + finish-model.sh           # 仕上げと点検の入口
+      + finish.py                 # Blender の中で動く
+      + check_usdz.swift          # RealityKit で読んで測る
+      + tests/
+        + make_fixture.py         # 試験用の小さなモデルを作る
+        + test_finish.py          # テスト
+</script>
+  </doc-tree>
+  <doc-ask id="commit">
+    <p>作業の区切りごとに、git にコミットしてよいですか？</p>
+    <label><input type="radio" name="commit" value="yes" checked> 今のブランチにコミットする <small>feat/design-doc-html。push はしない</small></label>
+    <label><input type="radio" name="commit" value="no"> コミットしない <small>変更を残し、本人がコミットする</small></label>
+    <textarea name="commit.note" placeholder="別のブランチにしたいときは、ここに書いてください（任意）"></textarea>
+  </doc-ask>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>最初の版では、次のことをしない。</p>
+  <ul>
+    <li>四足の動物に骨を入れること、表情を動かすこと</li>
+    <li>フィギュアの印刷、スライサーの操作、印刷の開始</li>
+    <li>Xcode のプロジェクトへの自動追加、基板の設計</li>
+    <li>絵やモデルを外部のサービスへ送ること</li>
+    <li>AssetFurnace に、ほかの人が作った追加機能を入れること</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body></html>
