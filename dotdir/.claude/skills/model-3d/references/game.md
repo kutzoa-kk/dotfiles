@@ -5,11 +5,17 @@
 1. 使い道・見た目・動き・大きさを依頼から読み取る。動きの指定が無ければ、待機・歩く・走る・ジャンプ・パンチの5つにする。二足の人型でないもの（動物、乗り物など）は、骨と動きを付けられないと先に伝える。
 2. 箱・柵・看板のような単純な形は、AssetFurnace を使わず、Blender の Python で作って GLB に書き出し、5 へ進む。
 3. 絵を作る（下の「絵の指示文」）。本人が絵を渡したら、それを使う。**ここで止まり、本人に選んでもらう。**「任せる」と言われていれば止めない。
-4. AssetFurnace で3D化・面減らし・骨・動きを付け、`model_info` で GLB の場所を得る。動きは1つずつ別の GLB になる。基本の5つの名前は `idle`・`walk`・`run_b`・`jump`・`punch`（ほかは `list_moves`）。ジャンプとパンチは `advanced: {"in_place": true}` を付ける。付けないと、動きの途中で位置がずれる。人型なのに骨入れの判定に落ちたら、姿勢を直した絵で1回だけやり直す。だめなら骨なしで渡し、そう伝える。
+4. AssetFurnace の MCP で3D化・面減らし・骨・動きを付ける。1つずつ動かし、`run_status {"run_id":…, "wait_seconds":50}` を `done` になるまで繰り返してから次へ進む。
+   1. 絵（手順3）：`create {"want":"character", "stop_after":"picture", "picture_engine":"flux", "description":…}`。本人の絵を使うときは `image_path`。返ってくる `asset_id` を以後ずっと使う。
+   2. 3D化から最初の動きまで：`continue_asset {"asset_id":…, "want":"character", "up_to":"animated", "move":"idle", "finish_detail":"game"}`。
+   3. 残りの動きを1つずつ：`continue_asset {"asset_id":…, "up_to":"animated", "move":"walk"}`。基本の5つの名前は `idle`・`walk`・`run_b`・`jump`・`punch`（ほかは `list_moves`）。ジャンプとパンチは `"advanced":{"in_place":true}` を付ける。AssetFurnace の説明では、付けないと移動しながら動く。
+   4. GLB の場所：骨入りの本体は `model_info {"asset_id":…, "stage":"rigged"}` の `path`（`…_rigged.glb`）。動きは同じフォルダの `…_<動き>.glb`（`run_status` の `made.animated` にも出る）。`model_info` の `moves` は空のままなので、当てにしない。
+
+   人型なのに骨入れの判定に落ちたら、姿勢を直した絵で1回だけやり直す。だめなら骨なしで渡し、そう伝える。
 5. 仕上げて点検する。
 
    ```bash
-   ~/.claude/skills/model-3d/scripts/finish-model.sh --in <骨入りの GLB> --name knight --height 1.7 \
+   ~/.claude/skills/model-3d/scripts/finish-model.sh --in <…_rigged.glb> --name knight --height 1.7 \
      --move idle=<GLB> --move walk=<GLB> --move run=<GLB> --move jump=<GLB> --move punch=<GLB> \
      --image <元の絵> --engine pixal3d --license "Pixal3D: MIT" --license "FLUX.2 klein: Apache-2.0"
    ```
@@ -18,7 +24,7 @@
 6. `preview/` の4枚を見て、指・顔・穴・浮いた破片を確かめる。直せるものは Blender で直し、直らなければ絵か3D化からやり直す。やり直しは2回まで。
 7. 保存先・点検の結果・残った崩れを伝える。良し悪しは本人が決める。
 
-重い処理は同時に1つだけ動かす。終わったら AssetFurnace の画面を止める。
+重い処理は同時に1つだけ動かす。終わったら、自分の作業で起動した AssetFurnace の画面を止める（`lsof -nP -iTCP:8777 -sTCP:LISTEN` で番号を調べ、`viewer/serve.py` であることを確かめて `kill`）。
 
 ## 絵の指示文
 
@@ -30,7 +36,7 @@
 
 絵 1枚 約75秒、3D化から骨と最初の動きまで 約6分、動きの追加は1つ1分以内、仕上げと点検 約10秒。`run_status` は最大50秒待つので、終わるまで裏で繰り返す。
 
-残りやすい崩れ：開いた手のままパンチする（指を握る動きは無い）、鎧のすそや腕に小さな黒い点が出る、「走る」（`run_b`）は小走りに見える（全力で走るなら `sprint`）。動きの途中は `preview` に `move` を付けて見る。
+残りやすい崩れ：開いた手のままパンチする、鎧のすそや腕に小さな黒い点が出る、「走る」（`run_b`）は小走りに見える（全力で走るなら `sprint`）。動きの途中は `preview` に `move` を付けて見る。
 
 ## できるファイル
 
