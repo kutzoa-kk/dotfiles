@@ -109,6 +109,8 @@ dotdir/.codex/config.toml
 !/dotdir/.claude/skills/design-doc/**
 !/dotdir/.claude/skills/game-audio/
 !/dotdir/.claude/skills/game-audio/**
+!/dotdir/.claude/skills/model-3d/
+!/dotdir/.claude/skills/model-3d/**
 # 外部スキルの無改変の写し（取得元と版は .bin/skills-upstream.json。更新は make skills-check / skills-sync）
 !/dotdir/.claude/skills/storytelling-with-data/
 !/dotdir/.claude/skills/storytelling-with-data/**
