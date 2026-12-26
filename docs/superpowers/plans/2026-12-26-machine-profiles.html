@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>PC ごとの設定の切り替え</title>
+<link rel="stylesheet" href="../../../dotdir/.claude/skills/html-plan/runtime/htmlplan.css">
+<script src="../../../dotdir/.claude/skills/html-plan/runtime/htmlplan.js" defer></script>
+<body>
+<header>
+  <h1>dotfiles の PC ごとの設定切り替え</h1>
+  <doc-changes new="5" changed="6"></doc-changes>
+  <details class="thread"><summary>なぜ · 3つの発言</summary>
+    <doc-quote via="prompt" from="本人">ClaudeとCodexとAgyのスキルや環境をある程度統一したい。</doc-quote>
+    <doc-quote via="prompt" from="本人">このMacではDocumentManagerのスキルを無効にしたい、業務PCでは有効</doc-quote>
+    <doc-quote via="prompt" from="本人">PCごとで一部の設定が切り替えられるように設計できる？</doc-quote>
+  </details>
+</header>
+<main>
+<doc-plan>
+
+<doc-claim>
+  <p>1つのコマンドで、その PC に合う設定を反映できる。</p>
+  <doc-mock frame="terminal" title="個人の Mac" w="470"><template><span class="dim">$</span> make machine-sync
+この PC の種類: <b>personal</b>（個人の Mac）
+
+反映する内容:
+  <span class="g">+</span> Codex・agy に共有: game-audio（音作り）
+  <span class="r">-</span> Claude で使わない: document-manager
+  <span class="g">+</span> agy の MCP: secondbrain
+
+この内容で反映しますか? [y/N]: <span class="inv"> </span></template></doc-mock>
+  <doc-ask id="trigger">
+    <p>git pull の後の反映は、どう始めますか？</p>
+    <label><input type="radio" name="trigger" value="manual" checked> 人がコマンドを実行する <small>仕組みが一番少ない</small></label>
+    <label><input type="radio" name="trigger" value="notice"> Claude の起動時に、差分があれば知らせる <small>反映は人が行う</small></label>
+    <textarea name="trigger.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+  </doc-ask>
+  <doc-claim>
+    <p>各 PC は、自分の種類を1回だけ記録する。</p>
+    <doc-code title="machine-sync.py · これから作るコードの下書き" lang="py">
+<script type="text/plain">
+PROFILE_FILE = Path.home() / ".config/dotfiles/profile"   # git の外
+PROFILES = ("personal", "work")
+
+def read_profile(given: str | None) -> str:
+    # 初回だけ: make machine-sync PROFILE=personal
+    name = given or (PROFILE_FILE.read_text().strip() if PROFILE_FILE.exists() else "")
+    if name not in PROFILES:
+        raise SystemExit("PC の種類を PROFILE=personal か PROFILE=work で指定してください")
+    return name
+</script>
+      <doc-pin line="1" title="コンピュータ名では見分けない">コンピュータ名は変わることがあるため。</doc-pin>
+    </doc-code>
+  </doc-claim>
+  <doc-claim>
+    <p>コマンドは、変更点を見せて確認してから書き込む。</p>
+    <doc-calls title="反映の流れ" caption="確認の前には、どのファイルも書き換えない。">
+<script type="text/plain">
++ make **machine-sync**                        @ Makefile:43
++   **read_profile**()                         @ .bin/machine-sync.py:20
++   **load_settings**(profile)                 @ .bin/machine-sync.py:35
++   **plan**(want, current)                    @ .bin/machine-sync.py:60
++   **confirm**()                              @ .bin/machine-sync.py:130
++   **apply**(actions)                         @ .bin/machine-sync.py:145
+</script>
+    </doc-calls>
+    <doc-claim at="Makefile:43">
+      <p><b>plugins-sync.py:123</b> · 確認を求める今のコード（同じ作りにする）</p>
+      <doc-code src=".bin/plugins-sync.py" lines="123-131"></doc-code>
+    </doc-claim>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim>
+  <p>PC ごとの違いは、共通・個人・業務の3ファイルで分かる。</p>
+  <doc-schema id="profiles" lang="json" title=".bin/machines/ の3ファイル" caption="共通の内容に、PC の種類ごとの内容を足す。">
+<script type="text/plain">
+// common.json（全 PC）
+{ "sharedSkills": ["adr-authoring", "backlog-workflow"],   // … ほかも並べる
+  "codexConfig": {
+    "features.omit_skill_descriptions": false,
+    "skills.max_context_tokens": 10000,
+    "skills.catalog_layout": "descriptions_and_names" } }
+// personal.json（個人の Mac）
+{ "skillsOff": ["document-manager"],
+  "mcp": { "secondbrain": { "command": "~/ai-agent-ops/ops/brain-mcp.sh" } } }
+// work.json（業務 PC）
+{ "sharedSkills": ["document-manager"] }
+</script>
+  </doc-schema>
+  <doc-claim>
+    <p>「使わない」と書いたスキルは、3つのツールすべてで消える。</p>
+    <doc-code title="machine-sync.py · これから作るコードの下書き" lang="py">
+<script type="text/plain">
+off = set(common.get("skillsOff", [])) | set(own.get("skillsOff", []))
+shared = (set(common["sharedSkills"]) | set(own.get("sharedSkills", []))) - off
+# Claude       : ~/.claude/settings.json の skillOverrides を "off" にする
+# Codex・agy   : ~/.agents/skills のリンクを外す
+</script>
+    </doc-code>
+  </doc-claim>
+  <doc-claim>
+    <p>Codex と agy の MCP は、PC の種類ごとに選べる。</p>
+    <doc-code title="work.json · MCP を足すときの例" lang="json">
+<script type="text/plain">
+{ "mcp": { "secondbrain": {
+    "command": "~/ai-agent-ops/ops/brain-mcp.sh",
+    "tools": ["codex", "agy"] } } }
+</script>
+      <doc-pin line="2" title="~ は PC ごとに読み替える">ホームフォルダの名前が2台で違うため。</doc-pin>
+    </doc-code>
+    <doc-ask id="workmcp">
+      <p>業務 PC の Codex と agy に、どの MCP を入れますか？</p>
+      <label><input type="radio" name="workmcp" value="none" checked> 入れない <small>今の3つは個人の Mac だけで使う</small></label>
+      <label><input type="radio" name="workmcp" value="brain"> secondbrain だけ <small>記憶とタスクの管理</small></label>
+      <label><input type="radio" name="workmcp" value="all"> 3つとも <small>AssetFurnace（3D）と SolidCraft（CAD）も</small></label>
+      <textarea name="workmcp.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+    </doc-ask>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim>
+  <p>人が手で足した設定は、反映しても消えない。</p>
+  <doc-mock frame="terminal" title="手で足した設定があるとき" w="470"><template><span class="dim">$</span> make machine-sync
+<span class="y">[情報]</span> この PC にだけある MCP: context7（Codex）
+<span class="y">[情報]</span> 内容が違うため変えません: solidcraft（agy）
+<span class="y">[情報]</span> 別の場所から入れたスキル: orca-cli
+
+差分なし。設定はすべて反映済みです。</template></doc-mock>
+  <doc-claim>
+    <p>共有をやめるとき、外すのは dotfiles のスキルだけである。</p>
+    <doc-code title="machine-sync.py · これから作るコードの下書き" lang="py">
+<script type="text/plain">
+def removable(link: Path, source: Path) -> bool:
+    return link.is_symlink() and link.resolve() == source.resolve()
+</script>
+    </doc-code>
+  </doc-claim>
+  <doc-claim>
+    <p>登録済みの MCP は、内容が違っても上書きしない。</p>
+    <doc-calls title="MCP の登録" caption="登録には、各ツールの公式コマンドを使う。">
+<script type="text/plain">
++ **sync_mcp**(want, current)                  @ .bin/machine-sync.py:95
++   codex mcp add                              @ .bin/machine-sync.py:105
++   agy mcp add                                @ .bin/machine-sync.py:112
+</script>
+    </doc-calls>
+  </doc-claim>
+  <doc-claim>
+    <p>Codex の設定は、スキル一覧の3項目だけを書き換える。</p>
+    <doc-code title="config.toml · 書き換える行" lang="toml">
+<script type="text/plain">
+[features]
+omit_skill_descriptions = false
+
+[skills]
+max_context_tokens = 10000
+catalog_layout = "descriptions_and_names"
+</script>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim>
+  <p>業務 PC の Codex と agy でも、共有したスキルが使える。</p>
+  <doc-mock frame="terminal" title="業務 PC" w="470"><template><span class="dim">$</span> git pull
+<span class="dim">$</span> make machine-sync PROFILE=work
+この PC の種類: <b>work</b>（業務 PC）
+
+反映する内容:
+  <span class="g">+</span> Codex・agy に共有: document-manager
+  <span class="g">+</span> Codex・agy に共有: backlog-workflow（起票）
+  <span class="dim">… ほかのスキル</span>
+  <span class="g">+</span> Codex のスキル一覧の設定: 3項目</template></doc-mock>
+  <doc-ask id="media">
+    <p>動画と録音を読むスキル gemini-media を、git に入れますか？</p>
+    <label><input type="radio" name="media" value="yes" checked> 入れる <small>業務 PC の Claude でも使える</small></label>
+    <label><input type="radio" name="media" value="no"> 入れない <small>この Mac だけで使う</small></label>
+    <textarea name="media.note" placeholder="ほかの案や条件があれば書いてください（任意）"></textarea>
+  </doc-ask>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>変えないもの：秘密の情報、プラグイン、許可、フック。</p>
+  <ul>
+    <li>API キーなどの秘密の情報は、今までどおり各 PC にだけ置く。</li>
+    <li>Claude のプラグインは、今までどおり別のコマンド（<code>make plugins-sync</code>）で反映する。</li>
+    <li>許可とフックは、ツールごとに形式が違うため扱わない。</li>
+    <li>コミットと push は、本人の承認を得てから行う。</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body></html>

@@ -1,0 +1,67 @@
+{
+  "sharedSkills": [
+    "adr-authoring",
+    "auto-format-hook",
+    "backlog-notation",
+    "backlog-workflow",
+    "claude-md-generator",
+    "custom-lint-rules",
+    "deliverable-storage",
+    "domain-modeling",
+    "game-audio",
+    "graphify",
+    "grilling",
+    "html-report-generator",
+    "inventree",
+    "lint-config-guard",
+    "marp-layout-validator",
+    "marp-rector-slides",
+    "marp-to-pptx",
+    "mclab-slide-design",
+    "medical-ai-compliance",
+    "ml-experiment-traceability",
+    "model-3d",
+    "mvh-setup",
+    "natural-japanese",
+    "note-article-writer",
+    "playwright-cli",
+    "repo-hygiene-audit",
+    "sdd-experiment-audit",
+    "sdd-experiment-logger",
+    "sdd-ml-experiment",
+    "sdd-pre-train-guard",
+    "sdd-report-generator",
+    "storytelling-with-data",
+    "tech-article-writer",
+    "understand",
+    "using-bee"
+  ],
+  "codexConfig": {
+    "features.omit_skill_descriptions": false,
+    "skills.max_context_tokens": 10000,
+    "skills.catalog_layout": "descriptions_and_names"
+  },
+  "mcp": {
+    "secondbrain": {
+      "command": "~/ai-agent-ops/ops/brain-mcp.sh"
+    },
+    "assetfurnace": {
+      "command": "~/.local/share/assetfurnace/lab",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "DO_NOT_TRACK": "1",
+        "I3D_NO_NOTICES": "1",
+        "I3D_NO_UPDATE_CHECK": "1",
+        "I3D_NO_USAGE": "1"
+      }
+    },
+    "solidcraft": {
+      "command": "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

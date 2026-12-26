@@ -29,10 +29,10 @@ python3 dotdir/.claude/skills/share-claude-skills/scripts/check_sharing.py
 
 1. 対象の `SKILL.md` と、実行に必要な参照先・スクリプトを読む。Claude 専用のツール名、hooks、`$CLAUDE_PROJECT_DIR` などへの依存を確認する。単なる Claude への言及だけで除外しない。
 2. Codex でそのまま使えるスキルは個別にリンクする。移植が必要なら、両者で意味が通る小さな変更にする。大きな変更になる場合は理由と対応案を伝える。
-3. 実パスを確認してから、存在しない共有先だけに `ln -s` する。`ln -f` は使わず、同名の別実体やリンク切れは上書きしない。同じ実体を参照済みなら何もしない。全設定へ影響する `make link` は共有だけのために実行しない。
+3. `.bin/machines/common.json`（全 PC）か `personal.json`・`work.json`（PC の種類ごと）の `sharedSkills` に名前を足し、`python3 .bin/machine-sync.py --dry-run` で差分を確かめてから `make machine-sync` で反映する。手で直接リンクすると、ほかの PC に届かない。コマンドを使えないときだけ、実パスを確認してから、存在しない共有先だけに `ln -s` する。`ln -f` は使わず、同名の別実体やリンク切れは上書きしない。同じ実体を参照済みなら何もしない。全設定へ影響する `make link` は共有だけのために実行しない。
 
 ```bash
-# 例: リポジトリルートで、対象名と既存リンクを確認した後に実行
+# 例: make machine-sync を使えないときに、リポジトリルートで、対象名と既存リンクを確認した後に実行
 mkdir -p "$HOME/.agents/skills"
 ln -s "$PWD/dotdir/.claude/skills/<対象名>" "$HOME/.agents/skills/<対象名>"
 ```

@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ゲームの音を作るスキル（game-audio）の設計</title>
+  <meta name="description" content="日本語で頼むと、ゲームに入れられる BGM と効果音ができるようにする">
+  <meta name="generator" content="html-report-generator">
+
+  <!--
+    Tailwind CSS v4 — browser build. Scans the document for utility classes
+    (grid, flex, p-4, text-sm, max-w-…, etc.) and injects them at runtime.
+    No build step. Design tokens (color, font, radii) live in the <style>
+    block below as plain CSS custom properties so they work without needing
+    Tailwind to process @theme inline — which the browser build does NOT
+    fully support today (confirmed empirically; see references/interactivity.md).
+  -->
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+
+  <!-- Charts & diagrams. Drop any you don't use. -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
+
+  <style>
+    /* =========================================================================
+       Design tokens. Plain CSS custom properties — referenced from component
+       classes as var(--color-…). See references/design-system.md.
+       ========================================================================= */
+    :root {
+      --color-bg:            oklch(99% 0 0);
+      --color-surface:       oklch(100% 0 0);
+      --color-surface-2:     oklch(97.5% 0 0);
+      --color-border:        oklch(92% 0 0);
+      --color-border-strong: oklch(85% 0 0);
+      --color-ink:           oklch(18% 0 0);
+      --color-muted:         oklch(45% 0 0);
+      --color-faint:         oklch(60% 0 0);
+      --color-accent:        oklch(55% 0.18 255);
+      --color-accent-2:      oklch(62% 0.14 195);
+      --color-success:       oklch(58% 0.15 145);
+      --color-warning:       oklch(72% 0.16 75);
+      --color-danger:        oklch(58% 0.20 25);
+      --color-info:          oklch(60% 0.13 245);
+
+      --color-series-1: oklch(55% 0.18 255);
+      --color-series-2: oklch(62% 0.14 195);
+      --color-series-3: oklch(70% 0.17 75);
+      --color-series-4: oklch(58% 0.20 25);
+      --color-series-5: oklch(50% 0.17 295);
+      --color-series-6: oklch(65% 0.13 145);
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+                   "Hiragino Sans", "Noto Sans JP", "Segoe UI",
+                   Helvetica, Arial, sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+
+    :root.is-dark {
+      --color-bg:            oklch(14% 0 0);
+      --color-surface:       oklch(17% 0 0);
+      --color-surface-2:     oklch(20% 0 0);
+      --color-border:        oklch(28% 0 0);
+      --color-border-strong: oklch(38% 0 0);
+      --color-ink:           oklch(96% 0 0);
+      --color-muted:         oklch(72% 0 0);
+      --color-faint:         oklch(55% 0 0);
+      --color-accent:        oklch(72% 0.16 255);
+      --color-accent-2:      oklch(75% 0.13 195);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* =========================================================================
+       Base
+       ========================================================================= */
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.65;
+      color: var(--color-ink);
+      background: var(--color-bg);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    a {
+      color: var(--color-accent);
+      text-decoration: none;
+      border-bottom: 1px solid color-mix(in oklch, var(--color-accent), transparent 70%);
+      transition: border-color 120ms ease;
+    }
+    a:hover { border-bottom-color: var(--color-accent); }
+    h1, h2, h3, h4 { font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; margin: 0; }
+    h1 { font-size: clamp(2rem, 1.5rem + 1.6vw, 2.75rem); }
+    h2 {
+      font-size: 1.625rem;
+      margin-top: clamp(3rem, 4rem + 2vw, 6rem);
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--color-border);
+      scroll-margin-top: 1rem;
+    }
+    h3 { font-size: 1.25rem; margin-top: 2.5rem; scroll-margin-top: 1rem; }
+    p, ul, ol { margin: 0 0 1rem; }
+    ul, ol { padding-left: 1.25em; }
+    li + li { margin-top: 0.5rem; }
+    hr { border: 0; border-top: 1px solid var(--color-border); margin: 2rem 0; }
+    code, pre, kbd, samp { font-family: var(--font-mono); font-size: 0.9em; }
+    code:not(pre code) {
+      background: var(--color-surface-2);
+      border: 1px solid var(--color-border);
+      padding: 0.1em 0.35em;
+      border-radius: 4px;
+    }
+    pre {
+      background: var(--color-surface-2);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1rem 1.5rem;
+      overflow-x: auto;
+      line-height: 1.4;
+    }
+    :focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
+    /* =========================================================================
+       Shell
+       ========================================================================= */
+    .report-shell {
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      max-width: calc(240px + 880px + 8rem);
+      margin: 0 auto;
+      padding: 0 1.25rem;
+      gap: 4rem;
+    }
+    @media (max-width: 900px) {
+      .report-shell { grid-template-columns: 1fr; gap: 0; }
+      .toc { position: static !important; height: auto !important; padding-top: 1rem; }
+    }
+
+    main { padding: 3rem 0 6rem; min-width: 0; max-width: 880px; }
+
+    /* =========================================================================
+       TOC
+       ========================================================================= */
+    .toc {
+      position: sticky;
+      top: 0;
+      align-self: start;
+      height: 100vh;
+      padding: 2rem 0 1.25rem;
+      overflow-y: auto;
+      border-right: 1px solid var(--color-border);
+      font-size: 0.8125rem;
+    }
+    .toc__heading {
+      font-size: 0.75rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--color-faint);
+      margin: 0 0 0.75rem;
+      padding-right: 1rem;
+    }
+    .toc__list { list-style: none; padding: 0; margin: 0; }
+    .toc__link {
+      display: block;
+      padding: 0.25rem 0.75rem 0.25rem 1rem;
+      color: var(--color-muted);
+      border-bottom: 0;
+      border-left: 2px solid transparent;
+      margin-left: -2px;
+      transition: color 120ms ease, border-color 120ms ease;
+    }
+    .toc__link:hover { color: var(--color-ink); }
+    .toc__link.is-active {
+      color: var(--color-ink);
+      border-left-color: var(--color-accent);
+      font-weight: 500;
+    }
+
+    /* =========================================================================
+       Type helpers
+       ========================================================================= */
+    .lead    { font-size: 1.125rem; color: var(--color-muted); }
+    .caption { font-size: 0.8125rem; color: var(--color-faint); }
+    .eyebrow {
+      font-size: 0.75rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--color-faint);
+      margin: 0 0 0.75rem;
+    }
+
+    /* =========================================================================
+       Report header
+       ========================================================================= */
+    .report-header { padding-bottom: 1.5rem; border-bottom: 1px solid var(--color-border); margin-bottom: 1.5rem; }
+    .report-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1.5rem;
+      color: var(--color-muted);
+      font-size: 0.8125rem;
+      margin: 1rem 0 0;
+    }
+    .report-meta dt { display: inline; font-weight: 500; color: var(--color-faint); }
+    .report-meta dd { display: inline; margin: 0 0 0 0.25em; }
+
+    /* =========================================================================
+       Theme toggle
+       ========================================================================= */
+    .theme-toggle {
+      position: fixed;
+      top: 1rem;
+      right: 1rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.5rem 0.75rem;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 999px;
+      color: var(--color-muted);
+      font: inherit;
+      font-size: 0.8125rem;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04), 0 1px 1px rgba(0,0,0,0.03);
+      z-index: 10;
+    }
+    .theme-toggle:hover { color: var(--color-ink); }
+
+    /* =========================================================================
+       KPI cards
+       ========================================================================= */
+    .grid-kpi {
+      display: grid;
+      gap: 1rem;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      margin: 1.5rem 0 2rem;
+    }
+    .kpi {
+      padding: 1rem 1.5rem;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+    }
+    .kpi__label { font-size: 0.8125rem; color: var(--color-muted); margin: 0 0 0.5rem; }
+    .kpi__value { font-size: 1.75rem; font-weight: 600; line-height: 1; letter-spacing: -0.02em; }
+    .kpi__delta { display: inline-flex; align-items: center; gap: 0.2em; margin-top: 0.5rem; font-size: 0.8125rem; }
+    .kpi__delta--up   { color: var(--color-success); }
+    .kpi__delta--down { color: var(--color-danger); }
+    .kpi__delta--flat { color: var(--color-faint); }
+
+    /* =========================================================================
+       Card / chart-card
+       ========================================================================= */
+    .card, .chart-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin: 1.5rem 0;
+    }
+    .chart-card__header {
+      display: flex; align-items: baseline; justify-content: space-between;
+      gap: 0.75rem; margin-bottom: 1rem;
+    }
+    .chart-card__title { font-size: 1rem; font-weight: 600; margin: 0; }
+    .chart-card__meta { font-size: 0.8125rem; color: var(--color-faint); }
+    .chart-wrap { position: relative; height: 320px; }
+
+    /* =========================================================================
+       Table
+       ========================================================================= */
+    .table-wrap { margin: 1.5rem 0; }
+    .table-toolbar {
+      display: flex; gap: 0.75rem; align-items: center;
+      margin-bottom: 0.75rem; flex-wrap: wrap;
+    }
+    .table-toolbar input[type="search"],
+    .table-toolbar select {
+      padding: 0.5rem 0.75rem;
+      border: 1px solid var(--color-border);
+      border-radius: 4px;
+      background: var(--color-surface);
+      color: var(--color-ink);
+      font: inherit;
+      font-size: 0.8125rem;
+    }
+    .table-toolbar input[type="search"] { flex: 1 1 220px; max-width: 320px; }
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8125rem;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .data-table thead th {
+      background: var(--color-surface-2);
+      text-align: left;
+      font-weight: 600;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--color-border);
+      cursor: pointer;
+      user-select: none;
+      position: sticky;
+      top: 0;
+    }
+    .data-table thead th[data-sort]:hover { color: var(--color-accent); }
+    .data-table thead th .sort-indicator { opacity: 0.4; margin-left: 0.25em; font-size: 0.85em; }
+    .data-table thead th.is-sorted .sort-indicator { opacity: 1; color: var(--color-accent); }
+    .data-table tbody td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); }
+    .data-table tbody tr:last-child td { border-bottom: 0; }
+    .data-table tbody tr:hover td { background: var(--color-surface-2); }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+    /* =========================================================================
+       Tabs
+       ========================================================================= */
+    .tabs { margin: 1.5rem 0; }
+    .tabs__list {
+      display: flex; gap: 0;
+      border-bottom: 1px solid var(--color-border);
+      padding: 0; margin: 0 0 1rem; list-style: none; flex-wrap: wrap;
+    }
+    .tabs__trigger {
+      padding: 0.75rem 1rem;
+      background: none; border: 0;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      color: var(--color-muted);
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+      transition: color 120ms ease;
+    }
+    .tabs__trigger[aria-selected="true"] {
+      color: var(--color-ink);
+      border-bottom-color: var(--color-accent);
+    }
+    .tabs__trigger:hover { color: var(--color-ink); }
+    .tabs__panel { display: none; }
+    .tabs__panel[aria-hidden="false"] { display: block; }
+
+    /* =========================================================================
+       Accordion
+       ========================================================================= */
+    .accordion details {
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      margin-bottom: 0.75rem;
+      background: var(--color-surface);
+      overflow: hidden;
+    }
+    .accordion summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 0.75rem 1.5rem;
+      font-weight: 500;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .accordion summary::-webkit-details-marker { display: none; }
+    .accordion summary::after {
+      content: "+";
+      font-size: 1.25em;
+      color: var(--color-faint);
+      transition: transform 120ms ease;
+    }
+    .accordion details[open] summary::after { content: "−"; }
+    .accordion__body { padding: 0 1.5rem 1.5rem; }
+
+    /* =========================================================================
+       Badges & pips
+       ========================================================================= */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35em;
+      padding: 0.15em 0.6em;
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      border-radius: 999px;
+      border: 1px solid;
+      white-space: nowrap;
+    }
+    .badge--critical { color: var(--color-danger);  border-color: color-mix(in oklch, var(--color-danger), transparent 60%);  background: color-mix(in oklch, var(--color-danger), transparent 90%); }
+    .badge--high     { color: var(--color-warning); border-color: color-mix(in oklch, var(--color-warning), transparent 60%); background: color-mix(in oklch, var(--color-warning), transparent 90%); }
+    .badge--medium   { color: var(--color-info);    border-color: color-mix(in oklch, var(--color-info), transparent 60%);    background: color-mix(in oklch, var(--color-info), transparent 90%); }
+    .badge--low      { color: var(--color-muted); border-color: var(--color-border); background: var(--color-surface-2); }
+    .badge--success  { color: var(--color-success); border-color: color-mix(in oklch, var(--color-success), transparent 60%); background: color-mix(in oklch, var(--color-success), transparent 90%); }
+
+    .pip { display:inline-block; width:.5rem; height:.5rem; border-radius:50%; vertical-align: middle; }
+    .pip--success { background: var(--color-success); }
+    .pip--warning { background: var(--color-warning); }
+    .pip--danger  { background: var(--color-danger);  }
+    .pip--info    { background: var(--color-info);    }
+
+    /* =========================================================================
+       Timeline
+       ========================================================================= */
+    .timeline { list-style: none; padding: 0; margin: 1.5rem 0; position: relative; }
+    .timeline::before {
+      content: "";
+      position: absolute;
+      left: 7px; top: 4px; bottom: 4px;
+      width: 1px;
+      background: var(--color-border);
+    }
+    .timeline li {
+      padding-left: 2rem;
+      position: relative;
+      margin-bottom: 1.5rem;
+    }
+    .timeline li::before {
+      content: "";
+      position: absolute;
+      left: 2px; top: 8px;
+      width: 11px; height: 11px;
+      border-radius: 50%;
+      background: var(--color-surface);
+      border: 2px solid var(--color-accent);
+    }
+    .timeline__date { font-size: 0.8125rem; color: var(--color-faint); margin: 0; }
+    .timeline__title { font-weight: 600; margin: 0 0 0.25rem; }
+
+    /* =========================================================================
+       Architecture / mermaid
+       ========================================================================= */
+    .architecture {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin: 1.5rem 0;
+      overflow-x: auto;
+    }
+    .architecture .mermaid { display: flex; justify-content: center; }
+
+    /* =========================================================================
+       Diagram zoom lightbox — click any .architecture svg to view fullscreen.
+       Wide LR flowcharts get scaled down to fit the ~880px column and become
+       unreadable; this is the default remedy (wheel = zoom, drag = pan,
+       Esc / backdrop click = close). Wired by the script at the bottom.
+       ========================================================================= */
+    .architecture svg { cursor: zoom-in; }
+    .diagram-lightbox { position: fixed; inset: 0; z-index: 50; background: color-mix(in oklch, var(--color-bg), transparent 6%); backdrop-filter: blur(4px); display: none; }
+    .diagram-lightbox.is-open { display: block; }
+    .diagram-lightbox__stage { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; }
+    .diagram-lightbox__stage.is-panning { cursor: grabbing; }
+    .diagram-lightbox__stage svg { position: absolute; top: 0; left: 0; transform-origin: 0 0; max-width: none !important; }
+    .diagram-lightbox__bar { position: absolute; top: 1rem; right: 1rem; z-index: 2; display: flex; gap: 0.5rem; }
+    .diagram-lightbox__btn { min-width: 2.25rem; height: 2.25rem; padding: 0 0.6rem; display: inline-flex; align-items: center; justify-content: center; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-ink); font: inherit; font-size: 0.9375rem; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .diagram-lightbox__btn:hover { border-color: var(--color-border-strong); }
+    .diagram-lightbox__hint { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); margin: 0; font-size: 0.8125rem; color: var(--color-muted); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 999px; padding: 0.25rem 0.9rem; white-space: nowrap; }
+
+    /* =========================================================================
+       Footer
+       ========================================================================= */
+    .report-footer {
+      margin-top: clamp(3rem, 4rem + 2vw, 6rem);
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--color-border);
+      color: var(--color-faint);
+      font-size: 0.8125rem;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+
+    /* =========================================================================
+       Print
+       ========================================================================= */
+    @media print {
+      /* 暗い面のまま印刷されても読めるよう、:root.is-dark が上書きする値を
+         明るい面の値へ戻す。背景だけ戻すと、白地に白い文字が残る。 */
+      :root, :root.is-dark {
+        --color-bg: white; --color-surface: white; --color-surface-2: white;
+        --color-border: oklch(85% 0 0); --color-border-strong: oklch(70% 0 0);
+        --color-ink: oklch(18% 0 0); --color-muted: oklch(45% 0 0); --color-faint: oklch(55% 0 0);
+        --color-accent: oklch(55% 0.18 255); --color-accent-2: oklch(62% 0.14 195);
+      }
+      .report-shell { display: block; padding: 0; }
+      .toc, .theme-toggle, .no-print { display: none !important; }
+      main { padding: 0; max-width: none; }
+      a { color: inherit; border-bottom: 0; }
+      section, .card, .chart-card, .data-table { break-inside: avoid; page-break-inside: avoid; }
+      h1, h2, h3 { break-after: avoid; }
+      body { font-size: 11pt; }
+    }
+  </style>
+</head>
+<body>
+
+  <button class="theme-toggle no-print" type="button" id="themeToggle" aria-label="テーマを切り替え">
+    <span aria-hidden="true">◐</span><span data-theme-label>Auto</span>
+  </button>
+
+  <div class="report-shell">
+
+    <!-- TOC built at runtime from <section data-toc="…"> -->
+    <nav class="toc no-print" aria-label="目次">
+      <p class="toc__heading">目次</p>
+      <ul class="toc__list" id="tocList"></ul>
+    </nav>
+
+    <main>
+
+      <!-- =================== HEADER =================== -->
+      <header class="report-header">
+        <p class="eyebrow">設計書</p>
+        <h1>ゲームの音を作るスキル（game-audio）の設計</h1>
+        <p class="lead" style="margin-top:0.75rem;">日本語で頼むと、ゲームに入れられる BGM と効果音ができるようにする</p>
+        <dl class="report-meta">
+          <span><dt>作成者</dt><dd>Claude Code</dd></span>
+          <span><dt>ステータス</dt><dd><span class="pip pip--info"></span> 承認済み</dd></span>
+        </dl>
+      </header>
+
+      
+      <section id="overview" data-toc="全体像">
+        <h2 style="margin-top:0;padding-top:0;border-top:0;">ひと目で分かる全体像</h2>
+        <p>Claude Code に「洞窟ステージの曲」「宝箱を開ける音」のように頼むと、ゲームに入れられる音のファイルができるスキルを作ります。曲は ACE Music v1 Flash、効果音は Stable Audio 3 の効果音用モデルが作ります。どちらも Mac の中で動き、1回ごとの料金はかかりません。Claude は指示文を書き、できた音を点検して整えます。どの案を使うかは、人が聴いて決めます。</p>
+<figure class="architecture"><pre class="mermaid">
+flowchart LR
+  U["人"] -->|"日本語の依頼"| C["Claude Code<br/>game-audio スキル"]
+  C -->|"英語の指示文（曲）"| A["ACE Music v1 Flash"]
+  C -->|"英語の指示文（効果音）"| S["Stable Audio 3<br/>Small-SFX"]
+  A -->|"WAV"| F["仕上げ<br/>finish.py"]
+  S -->|"WAV"| F
+  F -->|"CAF・WAV・記録"| P["ゲームの音フォルダ"]
+  P -->|"聴いて選ぶ"| U
+</pre><figcaption>曲と効果音は別のモデルが作り、仕上げは同じ道具で行います。</figcaption></figure>
+<p>左から右へ、依頼が音のファイルになるまでを表しています。新しく作るのは、スキルの手引き、効果音の呼び出し、仕上げの3つです。</p>
+<p>主な用途は Swift での iOS ゲーム開発です。iOS の標準の再生機能は OGG を読めないため、iOS 向けの CAF 形式で書き出します。</p>
+<p>細かい仕様は<a href="2026-12-23-game-audio-design.md">エージェント用の設計書（Markdown）</a>にあります。</p>
+      </section>
+
+      <section id="scope" data-toc="範囲">
+        <h2>やること・やらないこと</h2>
+        <p>最初の版は、歌のない BGM と効果音に絞ります。</p><table class="data-table"><thead><tr><th>やること</th><th>やらないこと（最初の版）</th></tr></thead><tbody><tr><td>BGM（歌なし）と効果音の生成</td><td>歌入りの曲の作り込み</td></tr><tr><td>BGM のループ加工と、音量合わせ</td><td>プログラムで合成するレトロ風の効果音</td></tr><tr><td>CAF（iOS 用）と WAV（編集用）の書き出し</td><td>声の複製</td></tr><tr><td>指示文と乱数の種の記録</td><td>ゲームエンジンへの自動取り込み</td></tr></tbody></table>
+      </section>
+
+      <section id="flow" data-toc="処理の流れ">
+        <h2>頼んでから音ができるまで</h2>
+        <figure class="architecture"><pre class="mermaid">
+flowchart TD
+  A["依頼を受ける"] --> B["種類・場面・長さを決める"]
+  B --> C["英語の指示文を書く"]
+  C --> D["3案を生成する"]
+  D --> E{"点検に通ったか"}
+  E -->|"無音・音割れ・長さ不足"| X["失敗として伝える"]
+  E -->|"通った BGM"| G["小節に合わせてループにする"]
+  E -->|"通った効果音"| H["前後の無音を落とす"]
+  G --> I["音量を合わせて書き出す"]
+  H --> I
+  I --> J["人が聴いて選ぶ"]
+</pre><figcaption>機械で分かる失敗は点検で止め、良し悪しは人が聴いて決めます。</figcaption></figure><p>Claude は音を聴けません。そのため、点検で見るのは無音・音割れ・長さだけです。長さは、指定がなければ BGM を90秒、効果音を2秒にします。</p>
+      </section>
+
+      <section id="alternatives" data-toc="検討した案">
+        <h2>検討した案と選んだ理由</h2>
+        <p>曲を作る機能は、ACE Music の公式コマンド（<code>acemusic</code>）にそろっています。そのため、足りない部分だけを作ります。</p><table class="data-table"><thead><tr><th>案</th><th>良い点</th><th>困る点</th><th>判断</th></tr></thead><tbody><tr><td>公式コマンド＋足りない部分だけ自作</td><td>作る量が少なく、公式の更新にも乗れる</td><td>道具を2つ入れる必要がある</td><td>採用</td></tr><tr><td>ACE Music の公式スキルだけを使う</td><td>すぐ使える</td><td>効果音と、音声の編集は対象外</td><td>不採用</td></tr><tr><td>生成から全部自作する</td><td>細部まで自由にできる</td><td>公式と同じものを作り直すことになる</td><td>不採用</td></tr></tbody></table><p>ACE Music には、公式コマンドの使い方を Claude に教える公式スキルもありますが、最初は入れません。曲を作るスキルが2つあると、どちらが呼ばれるか曖昧になるためです。歌入りの曲も作りたくなったら、そのときに公式スキルを足せます。</p>
+      </section>
+
+      <section id="operations" data-toc="導入">
+        <h2>導入の順番</h2>
+        <figure class="architecture"><pre class="mermaid">
+flowchart LR
+  A["1. Stable Audio 3 を入れる<br/>約1.7GB"] --> B["2. 効果音と仕上げを作る"]
+  B --> C["3. Flash を入れる<br/>約13GB"]
+  C --> D["4. BGM と手引きを仕上げる"]
+</pre><figcaption>小さい効果音の側から作り、仕上げの道具を BGM でも使います。</figcaption></figure><p>各段階で実際に音を1つ作り、動くことを確かめてから次へ進みます。導入後のディスクの空きは48GBです。モデルの配布元が用意した導入用のスクリプトは、中身を読んでから実行します。</p>
+      </section>
+
+      <section id="risks" data-toc="条件と未決事項">
+        <h2>利用条件と、まだ分からないこと</h2>
+        <h3>利用条件</h3><table class="data-table"><thead><tr><th>モデル</th><th>無料で使える範囲</th><th>やること</th></tr></thead><tbody><tr><td>Stable Audio 3（効果音）</td><td>年間売上100万ドル未満</td><td>商用で使う前に、本人が Stability AI へ登録する</td></tr><tr><td>ACE Music v1 Flash（曲）</td><td>年間売上50万ドルまで</td><td>超えたら30日以内に ACE Music へ連絡し、別の契約を結ぶ。作った音への表記は不要</td></tr></tbody></table><h3>まだ分からないこと</h3><table class="data-table"><thead><tr><th>分からないこと</th><th>どうするか</th></tr></thead><tbody><tr><td>ゲームの作風</td><td>既定値の調整に使うだけなので、着手は止めない</td></tr><tr><td>Flash の歌なし BGM の質</td><td>物足りなければ、同じ公式コマンドで動く別の曲用モデル、ACE-Step 1.5 を試す（追加で約18.6GiB）</td></tr><tr><td>ループのつなぎ目の自然さ</td><td>拍と波形は合わせてあるので、メロディーのつながりを聴いて確かめる</td></tr></tbody></table>
+      </section>
+
+      <footer class="report-footer">
+        <span>Generated 2026-05-16 · html-report-generator</span>
+        <span>v1.0</span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    /* ---------- Theme toggle: auto → light → dark → auto ---------- */
+    (function () {
+      const root = document.documentElement;
+      const btn = document.getElementById('themeToggle');
+      if (!btn) return;
+      const label = btn.querySelector('[data-theme-label]');
+      const apply = mode => {
+        root.dataset.theme = mode;
+        if (label) label.textContent = mode === 'auto' ? 'Auto' : mode === 'dark' ? 'Dark' : 'Light';
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        root.classList.toggle('is-dark', mode === 'dark' || (mode === 'auto' && prefersDark));
+      };
+      apply(localStorage.getItem('theme') || 'auto');
+      btn.addEventListener('click', () => {
+        const next = { auto: 'light', light: 'dark', dark: 'auto' }[root.dataset.theme] || 'auto';
+        localStorage.setItem('theme', next);
+        apply(next);
+      });
+      window.matchMedia('(prefers-color-scheme: dark)')
+        .addEventListener('change', () => { if (root.dataset.theme === 'auto') apply('auto'); });
+    })();
+
+    /* ---------- TOC build + scrollspy ---------- */
+    (function () {
+      const list = document.getElementById('tocList');
+      if (!list) return;
+      const sections = Array.from(document.querySelectorAll('section[data-toc]'));
+      const items = sections.map(s => {
+        const li = document.createElement('li');
+        const a  = document.createElement('a');
+        a.href = '#' + s.id;
+        a.className = 'toc__link';
+        a.textContent = s.dataset.toc;
+        li.appendChild(a); list.appendChild(li);
+        return { section: s, link: a };
+      });
+      const obs = new IntersectionObserver(entries => {
+        entries.forEach(e => {
+          if (e.isIntersecting) {
+            items.forEach(({ link }) => link.classList.remove('is-active'));
+            const m = items.find(i => i.section === e.target);
+            if (m) m.link.classList.add('is-active');
+          }
+        });
+      }, { rootMargin: '-40% 0px -55% 0px', threshold: 0 });
+      sections.forEach(s => obs.observe(s));
+    })();
+
+    /* ---------- Tabs ---------- */
+    document.querySelectorAll('[data-tabs]').forEach(group => {
+      const triggers = group.querySelectorAll('[role="tab"]');
+      triggers.forEach(t => t.addEventListener('click', () => {
+        triggers.forEach(o => {
+          const sel = o === t;
+          o.setAttribute('aria-selected', sel);
+          const p = document.getElementById(o.getAttribute('aria-controls'));
+          if (p) p.setAttribute('aria-hidden', !sel);
+        });
+      }));
+    });
+
+    /* ---------- Sortable / filterable / searchable table ---------- */
+    document.querySelectorAll('[data-sortable-table]').forEach(wrap => {
+      const table = wrap.querySelector('table');
+      const tbody = table.querySelector('tbody');
+      const rows  = Array.from(tbody.querySelectorAll('tr'));
+      const search = wrap.querySelector('[data-table-search]');
+      const filters = wrap.querySelectorAll('[data-table-filter]');
+
+      const parse = (text, type) => {
+        if (type === 'number') return parseFloat(text.replace(/[^\d.\-]/g, '')) || 0;
+        if (type === 'date') return new Date(text).getTime() || 0;
+        return text.toLowerCase();
+      };
+
+      table.querySelectorAll('thead th[data-sort]').forEach((th, idx) => {
+        th.addEventListener('click', () => {
+          const type = th.dataset.sort;
+          const asc  = !th.classList.contains('is-sorted-asc');
+          table.querySelectorAll('thead th').forEach(o => {
+            o.classList.remove('is-sorted', 'is-sorted-asc', 'is-sorted-desc');
+            const ind = o.querySelector('.sort-indicator'); if (ind) ind.textContent = '↕';
+          });
+          th.classList.add('is-sorted', asc ? 'is-sorted-asc' : 'is-sorted-desc');
+          const ind = th.querySelector('.sort-indicator'); if (ind) ind.textContent = asc ? '↑' : '↓';
+          rows.sort((a, b) => {
+            const av = parse(a.children[idx].textContent.trim(), type);
+            const bv = parse(b.children[idx].textContent.trim(), type);
+            return av < bv ? (asc ? -1 : 1) : av > bv ? (asc ? 1 : -1) : 0;
+          });
+          rows.forEach(r => tbody.appendChild(r));
+        });
+      });
+
+      const apply = () => {
+        const q = (search?.value || '').toLowerCase().trim();
+        const active = {};
+        filters.forEach(f => { if (f.value) active[f.dataset.tableFilter] = f.value.toLowerCase(); });
+        rows.forEach(row => {
+          const text = row.textContent.toLowerCase();
+          let visible = !q || text.includes(q);
+          if (visible) for (const [, v] of Object.entries(active)) if (!text.includes(v)) { visible = false; break; }
+          row.style.display = visible ? '' : 'none';
+        });
+      };
+      search?.addEventListener('input', apply);
+      filters.forEach(f => f.addEventListener('change', apply));
+    });
+
+    /* ---------- Diagram zoom lightbox (click .architecture svg) ----------
+       Clone the rendered SVG at its viewBox natural size, fit it to the
+       viewport, then wheel-zoom around the cursor / drag-pan / Esc to close.
+       Works for Mermaid output and hand-written inline SVG alike. */
+    (function () {
+      const box = document.createElement('div');
+      box.className = 'diagram-lightbox';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', '図の拡大表示');
+      box.innerHTML =
+        '<div class="diagram-lightbox__stage"></div>' +
+        '<div class="diagram-lightbox__bar">' +
+          '<button type="button" class="diagram-lightbox__btn" data-zoom-out aria-label="縮小">−</button>' +
+          '<button type="button" class="diagram-lightbox__btn" data-zoom-reset aria-label="全体表示に戻す">100%</button>' +
+          '<button type="button" class="diagram-lightbox__btn" data-zoom-in aria-label="拡大">＋</button>' +
+          '<button type="button" class="diagram-lightbox__btn" data-close aria-label="閉じる">✕</button>' +
+        '</div>' +
+        '<p class="diagram-lightbox__hint">ホイールで拡縮 / ドラッグで移動 / Esc で閉じる</p>';
+      document.body.appendChild(box);
+      const stage = box.querySelector('.diagram-lightbox__stage');
+      const resetBtn = box.querySelector('[data-zoom-reset]');
+      let scale = 1, tx = 0, ty = 0, opener = null;
+
+      const render = () => {
+        const svg = stage.querySelector('svg');
+        if (svg) svg.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+        resetBtn.textContent = Math.round(scale * 100) + '%';
+      };
+      const zoomAt = (cx, cy, factor) => {
+        // Keep the point under the cursor fixed: p' = t + s·p  (origin 0 0).
+        const next = Math.min(8, Math.max(0.2, scale * factor));
+        tx = cx - (cx - tx) * (next / scale);
+        ty = cy - (cy - ty) * (next / scale);
+        scale = next;
+        render();
+      };
+      const fit = () => {
+        const svg = stage.querySelector('svg');
+        if (!svg) return;
+        const w = parseFloat(svg.style.width) || 800;
+        const h = parseFloat(svg.style.height) || 600;
+        scale = Math.min((innerWidth - 64) / w, (innerHeight - 96) / h);
+        tx = (innerWidth - w * scale) / 2;
+        ty = (innerHeight - h * scale) / 2;
+        render();
+      };
+      const openBox = source => {
+        opener = document.activeElement;
+        stage.innerHTML = '';
+        const clone = source.cloneNode(true);
+        const vb = source.viewBox && source.viewBox.baseVal;
+        const w = (vb && vb.width) || source.getBoundingClientRect().width || 800;
+        const h = (vb && vb.height) || source.getBoundingClientRect().height || 600;
+        clone.style.maxWidth = 'none';   // Mermaid sets inline max-width; undo it on the clone.
+        clone.style.width = w + 'px';
+        clone.style.height = h + 'px';
+        stage.appendChild(clone);
+        box.classList.add('is-open');
+        document.body.style.overflow = 'hidden';
+        fit();
+        box.querySelector('[data-close]').focus();
+      };
+      const closeBox = () => {
+        box.classList.remove('is-open');
+        document.body.style.overflow = '';
+        if (opener && opener.focus) opener.focus();
+      };
+
+      document.addEventListener('click', e => {
+        const svg = e.target.closest && e.target.closest('.architecture svg');
+        if (svg) openBox(svg);
+      });
+      box.querySelector('[data-close]').addEventListener('click', closeBox);
+      box.querySelector('[data-zoom-in]').addEventListener('click', () => zoomAt(innerWidth / 2, innerHeight / 2, 1.25));
+      box.querySelector('[data-zoom-out]').addEventListener('click', () => zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.25));
+      resetBtn.addEventListener('click', fit);
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && box.classList.contains('is-open')) closeBox();
+      });
+      // Wheel listener must be non-passive to preventDefault page scroll.
+      stage.addEventListener('wheel', e => {
+        e.preventDefault();
+        zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.15 : 1 / 1.15);
+      }, { passive: false });
+
+      let pan = null;
+      stage.addEventListener('pointerdown', e => {
+        pan = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+        stage.classList.add('is-panning');
+        stage.setPointerCapture(e.pointerId);
+      });
+      stage.addEventListener('pointermove', e => {
+        if (!pan || e.pointerId !== pan.id) return;
+        const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+        pan.x = e.clientX; pan.y = e.clientY;
+        pan.moved += Math.abs(dx) + Math.abs(dy);
+        tx += dx; ty += dy;
+        render();
+      });
+      stage.addEventListener('pointerup', e => {
+        if (!pan || e.pointerId !== pan.id) return;
+        // A motionless click on the backdrop (not the SVG) closes the box.
+        const wasClick = pan.moved < 5 && !e.target.closest('svg');
+        stage.classList.remove('is-panning');
+        pan = null;
+        if (wasClick) closeBox();
+      });
+    })();
+
+    /* ---------- Chart.js theme + sample chart ---------- */
+    window.addEventListener('load', () => {
+      if (typeof Chart !== 'undefined') {
+        const cs = getComputedStyle(document.documentElement);
+        const t = n => cs.getPropertyValue(n).trim();
+        Chart.defaults.font.family = t('--font-sans');
+        Chart.defaults.font.size = 12;
+        Chart.defaults.color = t('--color-muted');
+        Chart.defaults.borderColor = t('--color-border');
+        Chart.defaults.plugins.legend.labels.boxWidth = 10;
+        Chart.defaults.plugins.legend.labels.boxHeight = 10;
+        Chart.defaults.plugins.legend.labels.usePointStyle = true;
+
+        const ctx = document.getElementById('chart-daily');
+        if (ctx) {
+          const labels = Array.from({ length: 30 }, (_, i) => `${i+1}`);
+          const data = labels.map(() => 80 + Math.round(Math.random() * 60));
+          new Chart(ctx, {
+            type: 'line',
+            data: { labels, datasets: [{
+              label: '日次値', data,
+              borderColor: t('--color-series-1'),
+              backgroundColor: `color-mix(in oklch, ${t('--color-series-1')}, transparent 80%)`,
+              borderWidth: 2, tension: 0.3, pointRadius: 0, pointHoverRadius: 4, fill: true,
+            }]},
+            options: {
+              responsive: true, maintainAspectRatio: false,
+              plugins: { legend: { display: false } },
+              scales: {
+                x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+                y: { grid: { color: t('--color-border') }, beginAtZero: true },
+              },
+            },
+          });
+          const tbody = document.getElementById('chart-daily-table');
+          if (tbody) tbody.innerHTML = labels.map((l, i) => `<tr><td>Day ${l}</td><td class="num">${data[i]}</td></tr>`).join('');
+        }
+      }
+
+      if (typeof mermaid !== 'undefined') {
+        // Mermaid (v11) does NOT support OKLCH in themeVariables — pass hex.
+        const isDark = document.documentElement.classList.contains('is-dark');
+        mermaid.initialize({
+          startOnLoad: true,
+          theme: 'base',
+          themeVariables: isDark ? {
+            primaryColor: '#262626', primaryTextColor: '#f5f5f5',
+            primaryBorderColor: '#4d4d4d', lineColor: '#a3a3a3',
+            secondaryColor: '#1f1f1f', tertiaryColor: '#1a1a1a',
+            fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-sans'),
+          } : {
+            primaryColor: '#f5f5f5', primaryTextColor: '#1a1a1a',
+            primaryBorderColor: '#cccccc', lineColor: '#666666',
+            secondaryColor: '#fafafa', tertiaryColor: '#ffffff',
+            fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-sans'),
+          },
+        });
+      }
+    });
+  </script>
+</body>
+</html>
