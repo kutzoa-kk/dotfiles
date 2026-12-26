@@ -46,6 +46,14 @@ plugins-sync:
 test-plugins-sync:
 	@python3 -m unittest discover -s .bin/tests -p 'test_plugins_sync.py' -v
 
+# Apply the skills, MCP servers and Codex settings for this kind of machine (first run: PROFILE=personal or work)
+.PHONY: machine-sync test-machine-sync
+machine-sync:
+	@python3 .bin/machine-sync.py $(if $(PROFILE),--profile $(PROFILE))
+
+test-machine-sync:
+	@python3 -m unittest discover -s .bin/tests -p 'test_machine_sync.py' -v
+
 # Compare skills copied from other repos (.bin/skills-upstream.json) with their sources; sync replaces a mirror copy
 .PHONY: skills-check skills-sync test-skills-upstream
 skills-check:

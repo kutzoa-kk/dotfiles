@@ -10,6 +10,21 @@
 
 更新した共通指示は新しい Codex セッションで確認してください。現在のセッションへの再読み込みは前提にしません。
 
+## スキル一覧の見え方
+
+Codex は、スキルの一覧が上限（既定はモデルの文脈の2%）を超えると、入りきらないスキルを一覧から外します。リンクが正しくても、Codex からは見えなくなります。説明文も、既定では省かれます。ECC のスキルが約360個あるため、`config.toml` で、プラグインのスキルを1行にまとめ、説明文を戻し、上限を最大値に上げています。`config.toml` は git の対象外なので、リポジトリルートで `make machine-sync` を実行して反映します（値の正本は `.bin/machines/common.json`）。
+
+```toml
+[features]
+omit_skill_descriptions = false
+
+[skills]
+max_context_tokens = 10000
+catalog_layout = "descriptions_and_names"
+```
+
+一覧に出ているかは `codex debug prompt-input` で確かめます。測定の結果は [2026-12-26 の報告](../../docs/reports/2026-12-26-agent-env-unify.md) にあります。
+
 ## security-guidance の Codex adapter
 
 Claude 用の security-guidance は、Codex が受け付けない `metrics` / `rewakeSummary` を出力し、Codex が解釈しない `if` 条件付きの hook を複数登録します。`scripts/security-guidance-adapter.py` が共通の検査本体を呼び、Codex 用の入力・出力と実行条件を扱います。
