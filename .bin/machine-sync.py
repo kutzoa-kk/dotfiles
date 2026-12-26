@@ -267,6 +267,8 @@ def main() -> int:
         print(f"[情報] {note}")
     if not actions:
         print("差分なし。設定はすべて反映済みです。")
+        if not args.dry_run:
+            PROFILE_FILE.touch()
         return 0
     print("\n反映する内容:")
     for label, _ in actions:
@@ -278,6 +280,8 @@ def main() -> int:
         print("中止しました。")
         return 0
     failures = apply(actions)
+    if not failures:
+        PROFILE_FILE.touch()  # .zshrc が、設定ファイルのほうが新しいかをこの時刻と比べて知らせる
     print("\nClaude Code・Codex・agy は、新しい会話から反映されます。")
     return 1 if failures else 0
 

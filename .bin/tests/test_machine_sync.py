@@ -192,6 +192,40 @@ class MachineSyncTest(unittest.TestCase):
         self.assertEqual((self.shared / "docs").read_text(), "mine")
         self.assertEqual(self.calls(), [])
 
+    def notices(self, then=""):
+        """本物の .zshrc の末尾の部分だけを読み込み、入力待ちの直前の処理を呼ぶ。"""
+        text = (SCRIPT.parents[1] / ".zshrc").read_text()
+        rc = self.root / ".zshrc"
+        rc.write_text(text[text.index("zmodload -F zsh/stat b:zstat"):])
+        (self.root / ".bin").mkdir(exist_ok=True)
+        link = self.root / ".bin/machines"
+        if not link.exists():
+            link.symlink_to(self.machines)
+        script = f"source {rc}; _machine_sync_notice; _machine_sync_notice; {then}"
+        result = subprocess.run(["/bin/zsh", "-fc", script], env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+                                capture_output=True, text=True)
+        self.assertEqual(result.stderr, "")
+        return result.stdout.splitlines()
+
+    def test_shell_tells_once_until_settings_are_applied(self):
+        first = self.notices()
+        self.assertEqual(len(first), 1)
+        self.assertIn("machine-sync PROFILE=work", first[0])
+        self.run_sync("--profile", "work", "--yes")
+        self.assertEqual(self.notices(), [])
+        future = self.profile.stat().st_mtime + 60
+        os.utime(self.machines / "personal.json", (future, future))
+        self.assertEqual(self.notices(), [])
+        os.utime(self.machines / "common.json", (future, future))
+        self.assertEqual(len(self.notices()), 1)
+        self.run_sync("--dry-run")
+        self.assertEqual(len(self.notices()), 1)
+        past = self.profile.stat().st_mtime - 60
+        os.utime(self.profile, (past, past))
+        os.utime(self.machines / "common.json", (past + 30, past + 30))
+        self.assertIn("差分なし", self.run_sync().stdout)
+        self.assertEqual(self.notices(), [])
+
     def test_continues_after_failure_and_returns_nonzero(self):
         self.write({"mcp": {"broken": {"command": "~/tool.sh"}, "lab": {"command": "~/tool.sh"}}})
         result = self.run_sync("--profile", "personal", "--yes")

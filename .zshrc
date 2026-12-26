@@ -136,3 +136,26 @@ export PATH="/Users/kkmac/.antigravity-ide/antigravity-ide/bin:$PATH"
 
 # 秘密情報（トークン等）は git 管理外の ~/.zshrc.secrets に置く
 [ -f ~/.zshrc.secrets ] && source ~/.zshrc.secrets
+
+# PC ごとの設定（.bin/machines）が最後の反映より新しいとき、反映のコマンドを1回だけ知らせる（git pull の直後にも出る）
+zmodload -F zsh/stat b:zstat
+_machine_sync_dir="${${(%):-%x}:A:h}"
+_machine_sync_told=""
+_machine_sync_notice() {
+  local stamp="$HOME/.config/dotfiles/profile" profile="" option="" key="" file
+  local -a mtime
+  [[ -r $stamp ]] && profile="$(<$stamp)"
+  if [[ -z $profile ]]; then
+    key=first
+    option=" PROFILE=work（個人の Mac では PROFILE=personal）"
+  else
+    for file in "$_machine_sync_dir"/.bin/machines/{common,$profile}.json; do
+      [[ $file -nt $stamp ]] && zstat -A mtime +mtime "$file" && key+="$mtime[1] "
+    done
+  fi
+  [[ -z $key || $key == "$_machine_sync_told" ]] && return
+  _machine_sync_told=$key
+  print -r -- "[dotfiles] PC ごとの設定が新しくなっています。次で反映します: make -C ${(D)_machine_sync_dir} machine-sync$option"
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _machine_sync_notice
